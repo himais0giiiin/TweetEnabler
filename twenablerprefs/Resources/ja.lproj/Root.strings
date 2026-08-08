@@ -1,0 +1,31 @@
+/* Japanese. Keys mirror en.lproj/Root.strings. */
+
+"INTRO_FOOTER" = "廃止された v1.1 API の呼び出しを現行の GraphQL API に載せ替え、7.29.1 で投稿できるようにします。認証情報は Twitter 自身のキーチェーンから取得するため、設定は不要です。";
+
+"ENABLED" = "有効";
+
+"GRAPHQL_GROUP" = "GraphQL";
+"GRAPHQL_FOOTER" = "Twitter 側の仕様変更で特定の操作が失敗するようになったときだけ使います。PC のブラウザで x.com のリクエストを確認し、新しい queryId を貼り付けてください。空欄にすると内蔵の値を使います。";
+
+"TWEET" = "ツイート";
+"LIKE" = "いいね";
+"UNLIKE" = "いいね解除";
+"RETWEET" = "リツイート";
+"UNRETWEET" = "リツイート解除";
+"TWEET_DETAIL" = "ツイート詳細";
+"PROFILE_TWEETS" = "プロフィールの一覧";
+"FEATURES" = "features";
+
+"DEBUG_GROUP" = "デバッグ";
+"DEBUG_FOOTER" = "ログは /var/mobile/te_debug.log に記録されます。keychain ダンプは秘密情報を平文で保存するため、使い終わったらオフに戻してファイルを削除してください。";
+
+"VERBOSE_LOG" = "詳細ログ";
+"KEYCHAIN_DUMP" = "keychain ダンプ";
+
+"RESTART_FOOTER" = "設定は操作のたびに読み直すため、通常は再起動不要です。";
+"QUIT_TWITTER" = "Twitter を終了";
+
+"QUIT_TITLE" = "Twitter を終了";
+"QUIT_MESSAGE" = "Twitter を終了します。次回起動時に設定が反映されます。";
+"QUIT_CANCEL" = "キャンセル";
+"QUIT_CONFIRM" = "終了";

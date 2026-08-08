@@ -1,0 +1,88 @@
+{
+  "minVersion": "0.1",
+  "headerImage": "",
+  "tintColor": "#1DA1F2",
+  "tabs": [
+    {
+      "tabname": "Details",
+      "views": [
+        {
+          "class": "DepictionMarkdownView",
+          "markdown": "Twitter retired the old v1.1 API, which left **Twitter for iPhone 7.29.1** on iOS 9 unable to post or like anything. TweetEnabler intercepts the app's requests and re-routes them to the current GraphQL API. The app binary is not patched.\n\n**Nothing to configure.** Credentials are read from Twitter's own keychain at runtime, so multiple accounts work as they are."
+        },
+        { "class": "DepictionSeparatorView" },
+        { "class": "DepictionHeaderView", "title": "What works" },
+        {
+          "class": "DepictionMarkdownView",
+          "markdown": "- Posting tweets (text and images)\n- Liking and unliking\n- Retweeting and undoing retweets\n- Tweet detail view\n- Profile view and the profile tweet list"
+        },
+        { "class": "DepictionSeparatorView" },
+        { "class": "DepictionHeaderView", "title": "What does not" },
+        {
+          "class": "DepictionMarkdownView",
+          "markdown": "Replies, quote tweets and long-form tweets (over 280 characters) are not supported."
+        },
+        { "class": "DepictionSeparatorView" },
+        { "class": "DepictionHeaderView", "title": "Usage" },
+        {
+          "class": "DepictionMarkdownView",
+          "markdown": "After installing, force-quit Twitter and launch it again. No respring is needed.\n\nTwitter changes its GraphQL query identifiers without notice, which makes the affected action start failing. You can enter the new value under Settings, TweetEnabler."
+        },
+        { "class": "DepictionSeparatorView" },
+        {
+          "class": "DepictionTableButtonView",
+          "title": "Source and documentation",
+          "action": "https://github.com/himais0giiiin/TweetEnabler",
+          "openExternal": true
+        }
+      ]
+    },
+    {
+      "tabname": "日本語",
+      "views": [
+        {
+          "class": "DepictionMarkdownView",
+          "markdown": "Twitter が旧 API を廃止したため、iOS 9 の **Twitter for iPhone 7.29.1** は投稿もいいねもできなくなりました。TweetEnabler はアプリの通信を横取りし、現行の GraphQL API に載せ替えます。アプリ本体は書き換えません。\n\n**設定は不要です。** 認証情報は Twitter 自身のキーチェーンから取得するため、複数アカウントでもそのまま動作します。"
+        },
+        { "class": "DepictionSeparatorView" },
+        { "class": "DepictionHeaderView", "title": "対応しているもの" },
+        {
+          "class": "DepictionMarkdownView",
+          "markdown": "- ツイートの投稿（テキスト、画像）\n- いいねと取り消し\n- リツイートと取り消し\n- ツイートの詳細表示\n- プロフィールの表示とツイート一覧"
+        },
+        { "class": "DepictionSeparatorView" },
+        { "class": "DepictionHeaderView", "title": "対応していないもの" },
+        {
+          "class": "DepictionMarkdownView",
+          "markdown": "リプライ、引用ツイート、280 字を超える長文ツイートには対応していません。"
+        },
+        { "class": "DepictionSeparatorView" },
+        { "class": "DepictionHeaderView", "title": "使い方" },
+        {
+          "class": "DepictionMarkdownView",
+          "markdown": "インストール後、Twitter を完全終了してから起動し直してください。Respring は不要です。\n\nTwitter は GraphQL の識別子を予告なく変更するため、該当する操作だけが失敗することがあります。その場合は設定アプリの TweetEnabler から新しい値を入力できます。"
+        }
+      ]
+    },
+    {
+      "tabname": "Info",
+      "views": [
+        { "class": "DepictionTableTextView", "title": "App", "text": "Twitter for iPhone 7.29.1" },
+        { "class": "DepictionTableTextView", "title": "OS", "text": "iOS 9 (armv7 / arm64)" },
+        { "class": "DepictionTableTextView", "title": "Tested on", "text": "iPod touch 5G, iOS 9.3.5" },
+        { "class": "DepictionTableTextView", "title": "License", "text": "MIT" },
+        { "class": "DepictionSeparatorView" },
+        {
+          "class": "DepictionMarkdownView",
+          "markdown": "Credentials stay on the device. Nothing is sent anywhere other than Twitter's API."
+        },
+        { "class": "DepictionSeparatorView" },
+        { "class": "DepictionHeaderView", "title": "Disclaimer" },
+        {
+          "class": "DepictionMarkdownView",
+          "markdown": "This software is unofficial and is not affiliated with Twitter (X Corp.). It alters the app's network traffic in a way that is not officially supported, so use it at your own risk. The author accepts no liability for any damage resulting from its use."
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+/* Base language. Devices set to Japanese fall back to ja.lproj. */
+
+"INTRO_FOOTER" = "Re-routes the retired v1.1 API calls to the current GraphQL API so 7.29.1 can post again. No setup is needed; credentials are read from Twitter's own keychain.";
+
+"ENABLED" = "Enabled";
+
+"GRAPHQL_GROUP" = "GraphQL";
+"GRAPHQL_FOOTER" = "Only needed when Twitter changes its API and an action starts failing. Capture the request on x.com in a desktop browser and paste the new queryId here. Leave a field empty to use the built-in value.";
+
+"TWEET" = "Tweet";
+"LIKE" = "Like";
+"UNLIKE" = "Unlike";
+"RETWEET" = "Retweet";
+"UNRETWEET" = "Undo retweet";
+"TWEET_DETAIL" = "Tweet detail";
+"PROFILE_TWEETS" = "Profile tweets";
+"FEATURES" = "features";
+
+"DEBUG_GROUP" = "Debugging";
+"DEBUG_FOOTER" = "The log is written to /var/mobile/te_debug.log. The keychain dump stores secrets in plain text, so turn it off and delete the file when you are done.";
+
+"VERBOSE_LOG" = "Verbose log";
+"KEYCHAIN_DUMP" = "Keychain dump";
+
+"RESTART_FOOTER" = "Settings are re-read on every action, so restarting is not usually necessary.";
+"QUIT_TWITTER" = "Quit Twitter";
+
+"QUIT_TITLE" = "Quit Twitter";
+"QUIT_MESSAGE" = "Twitter will be closed. Changes take effect the next time it launches.";
+"QUIT_CANCEL" = "Cancel";
+"QUIT_CONFIRM" = "Quit";

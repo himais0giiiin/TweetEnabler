@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>TweetEnabler</title>
+<style>
+  body {
+    font: -apple-system-body, -apple-system, "Helvetica Neue", sans-serif;
+    font-size: 15px; line-height: 1.6;
+    margin: 0; padding: 14px 16px 32px;
+    color: #1c1c1e; background: #fff;
+    -webkit-text-size-adjust: 100%;
+  }
+  h2 {
+    font-size: 17px; font-weight: 600;
+    margin: 26px 0 8px; padding-bottom: 6px;
+    border-bottom: 1px solid #e5e5ea;
+  }
+  p { margin: 8px 0; }
+  ul { margin: 8px 0; padding-left: 22px; }
+  li { margin: 4px 0; }
+  .lead { color: #3a3a3c; }
+  .note {
+    background: #f2f2f7; border-radius: 8px;
+    padding: 10px 12px; margin: 12px 0;
+  }
+  .warn {
+    background: #fff4e5; border-left: 3px solid #ff9500;
+    border-radius: 4px; padding: 10px 12px; margin: 12px 0;
+  }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0; }
+  td { padding: 7px 0; border-bottom: 1px solid #f2f2f7; vertical-align: top; }
+  td:first-child { color: #8e8e93; width: 40%; }
+  a { color: #1DA1F2; text-decoration: none; }
+  .lang {
+    display: flex; gap: 6px; justify-content: flex-end;
+    margin-bottom: 10px;
+  }
+  .lang button {
+    font: inherit; font-size: 13px;
+    padding: 4px 12px; border-radius: 14px;
+    border: 1px solid #d1d1d6; background: transparent;
+    color: inherit; opacity: 0.6;
+  }
+  .lang button.on { opacity: 1; border-color: #1DA1F2; color: #1DA1F2; }
+  @media (prefers-color-scheme: dark) {
+    body { color: #f2f2f7; background: #000; }
+    h2 { border-bottom-color: #2c2c2e; }
+    .lead { color: #aeaeb2; }
+    .note { background: #1c1c1e; }
+    .warn { background: #2c2113; }
+    td { border-bottom-color: #1c1c1e; }
+    .lang button { border-color: #3a3a3c; }
+  }
+</style>
+</head>
+<body>
+
+<div class="lang">
+  <button id="btn-en" onclick="setLang('en')">EN</button>
+  <button id="btn-ja" onclick="setLang('ja')">JA</button>
+</div>
+
+<div id="en">
+
+<p class="lead">
+Twitter retired the old v1.1 API, which left <strong>Twitter for iPhone 7.29.1</strong>
+on iOS 9 unable to post or like anything. TweetEnabler intercepts the app's requests
+and re-routes them to the current GraphQL API. The app binary is not patched.
+</p>
+
+<div class="note">
+<strong>Nothing to configure.</strong> The credentials used for signing are read from
+Twitter's own keychain at runtime, so multiple accounts work as they are.
+</div>
+
+<h2>What works</h2>
+<ul>
+  <li>Posting tweets (text and images)</li>
+  <li>Liking and unliking</li>
+  <li>Retweeting and undoing retweets</li>
+  <li>Tweet detail view</li>
+  <li>Profile view and the profile tweet list</li>
+</ul>
+
+<h2>What does not</h2>
+<p>Replies, quote tweets and long-form tweets (over 280 characters) are not supported.</p>
+
+<h2>Usage</h2>
+<p>
+After installing, force-quit Twitter and launch it again. No respring is needed.
+</p>
+
+<h2>If it stops working</h2>
+<p>
+Twitter changes its GraphQL query identifiers without notice, which makes the affected
+action start failing. You can enter the new value under Settings, TweetEnabler.
+The procedure is described in the README on GitHub.
+</p>
+
+<h2>Details</h2>
+<table>
+  <tr><td>App</td><td>Twitter for iPhone 7.29.1</td></tr>
+  <tr><td>OS</td><td>iOS 9 (armv7 / arm64)</td></tr>
+  <tr><td>Tested on</td><td>iPod touch 5G, iOS 9.3.5</td></tr>
+  <tr><td>Depends</td><td>MobileSubstrate, PreferenceLoader</td></tr>
+  <tr><td>License</td><td>MIT</td></tr>
+</table>
+
+<p>Credentials stay on the device. Nothing is sent anywhere other than Twitter's API.</p>
+
+<h2>Disclaimer</h2>
+<p>
+This software is unofficial and is not affiliated with Twitter (X Corp.). It alters the
+app's network traffic in a way that is not officially supported, so use it at your own
+risk. The author accepts no liability for any damage resulting from its use.
+</p>
+
+<p><a href="https://github.com/himais0giiiin/TweetEnabler">Source and full documentation on GitHub</a></p>
+
+</div>
+
+<div id="ja" style="display:none">
+
+<p class="lead">
+Twitter が旧 API を廃止したため、iOS 9 の <strong>Twitter for iPhone 7.29.1</strong> は
+投稿もいいねもできなくなりました。TweetEnabler はアプリの通信を横取りし、
+現行の GraphQL API に載せ替えます。アプリ本体は書き換えません。
+</p>
+
+<div class="note">
+<strong>設定は不要です。</strong> 署名に使う認証情報は Twitter 自身のキーチェーンから
+実行時に取得するため、複数アカウントでもそのまま動作します。
+</div>
+
+<h2>対応しているもの</h2>
+<ul>
+  <li>ツイートの投稿（テキスト、画像）</li>
+  <li>いいねと取り消し</li>
+  <li>リツイートと取り消し</li>
+  <li>ツイートの詳細表示</li>
+  <li>プロフィールの表示とツイート一覧</li>
+</ul>
+
+<h2>対応していないもの</h2>
+<p>リプライ、引用ツイート、280 字を超える長文ツイートには対応していません。</p>
+
+<h2>使い方</h2>
+<p>
+インストール後、Twitter を完全終了してから起動し直してください。Respring は不要です。
+</p>
+
+<h2>動かなくなったときは</h2>
+<p>
+Twitter は GraphQL の識別子を予告なく変更するため、該当する操作だけが失敗するように
+なることがあります。その場合は設定アプリの TweetEnabler から新しい値を入力できます。
+手順は GitHub の README にあります。
+</p>
+
+<h2>情報</h2>
+<table>
+  <tr><td>対応アプリ</td><td>Twitter for iPhone 7.29.1</td></tr>
+  <tr><td>対応 OS</td><td>iOS 9（armv7 / arm64）</td></tr>
+  <tr><td>動作確認</td><td>iPod touch 5G / iOS 9.3.5</td></tr>
+  <tr><td>依存</td><td>MobileSubstrate, PreferenceLoader</td></tr>
+  <tr><td>ライセンス</td><td>MIT</td></tr>
+</table>
+
+<p>認証情報は端末内で完結します。通信先は Twitter の API のみです。</p>
+
+<h2>免責</h2>
+<p>
+このソフトウェアは非公式であり、Twitter（X Corp.）とは一切関係がありません。
+公式に提供されていない方法でアプリの通信を変更するため、利用は自己責任でお願いします。
+本ソフトウェアの使用によって生じたいかなる損害についても、作者は責任を負いません。
+</p>
+
+<p><a href="https://github.com/himais0giiiin/TweetEnabler">ソースコードと詳しい手順（GitHub）</a></p>
+
+</div>
+
+<script>
+  function setLang(lang) {
+    document.getElementById('en').style.display = lang === 'en' ? '' : 'none';
+    document.getElementById('ja').style.display = lang === 'ja' ? '' : 'none';
+    document.getElementById('btn-en').className = lang === 'en' ? 'on' : '';
+    document.getElementById('btn-ja').className = lang === 'ja' ? 'on' : '';
+    document.documentElement.lang = lang;
+    try { localStorage.setItem('twe-lang', lang); } catch (e) {}
+  }
+
+  // English is the default; a Japanese device or a previous choice switches it.
+  var saved = null;
+  try { saved = localStorage.getItem('twe-lang'); } catch (e) {}
+  setLang(saved || ((navigator.language || '').indexOf('ja') === 0 ? 'ja' : 'en'));
+</script>
+
+</body>
+</html>
