@@ -3,7 +3,6 @@ packages/
 *.deb
 obj/
 
-# Debug artefacts pulled off the device — these contain account credentials
 te_debug.log
 te_keychain_dump.txt
 te_last_timeline.json
