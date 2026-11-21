@@ -1,137 +1,99 @@
 # TweetEnabler
 
-A jailbreak tweak that restores tweeting and other actions in Twitter for iPhone 7.29.1 on iOS 9.
+A jailbreak tweak that gets Twitter for iPhone 7.29.1 working again on iOS 9.
 
-Twitter retired the old v1.1 API, which left 7.29.1 unable to post or like anything.
-TweetEnabler intercepts the app's requests and re-routes them to the current GraphQL API.
-The app binary itself is not patched.
+When Twitter shut down the old v1.1 API, 7.29.1 stopped being able to sign in, post, or load most timelines.
+TweetEnabler intercepts the app's network requests and routes them to the current GraphQL API or still-working REST endpoints. The app binary itself is untouched.
 
 [日本語](README.md)
 
 ## Requirements
 
-- Jailbroken iOS 9 (armv7 / arm64; tested on an iPod touch 5G running iOS 9.3.5)
+- Jailbroken iOS 9 (armv7 / arm64; tested on an iPod touch 5G on iOS 9.3.5)
 - Twitter for iPhone 7.29.1 (other versions are untested)
-- MobileSubstrate, PreferenceLoader
-- An account already signed in to Twitter
+- MobileSubstrate
 
 ## Installation
 
 1. Copy the deb to the device and install it with Filza or `dpkg -i`
 2. Force-quit Twitter and launch it again
 
-No respring is needed, and there is nothing to configure. The OAuth token secret used
-for signing is read from Twitter's own keychain at runtime, so multiple accounts work
-without any setup.
+No respring and no Settings configuration are needed; install it and use Twitter as usual.
+OAuth signing secrets are read from Twitter's own keychain at runtime, so multiple accounts work without extra setup.
 
-## What works
+TweetEnabler bypasses Twitter 7.29.1's expired app-level certificate pinning check. Because this relaxes Twitter's extra pin check, stick to networks you trust.
 
-- Posting tweets (text and images)
+## Signing In (auth_token)
+
+X shut down both legacy password login (`POST /auth/1/xauth_password.json`) and old onboarding flows, so normal username/password sign-in no longer works. Starting in v0.3, you can sign in with a web `auth_token` cookie instead.
+
+1. Sign in to `https://x.com` in a desktop or mobile browser.
+2. Open Developer Tools (Application > Cookies > `https://x.com`) and copy the `auth_token` value (40 hex characters).
+3. Open the Sign In screen in Twitter 7.29.1 on iOS 9.
+4. Put any text in the username field (your `@handle` or `cookie` works), paste `auth_token` into the password field, and tap Log In.
+
+TweetEnabler fetches `ct0` automatically, checks the account via GraphQL `Viewer`, and finishes Twitter 7.29.1's login flow. Subsequent requests for that account use the saved web session.
+
+If you already have an older OAuth 1.0a account signed in on the device, keep it as is. Signing into the same account again with `auth_token` causes Twitter.app to erase the old OAuth 1.0a token from the keychain, and web sessions face stricter X-side limits on search and retweets.
+
+## What Works (v0.3.7)
+
+Verified on an iPod touch 5G running iOS 9.3.5:
+
+- Sign-in and multiple accounts via `auth_token` cookie
+- Home timeline (For You and Latest via `HomeTimeline` / `HomeLatestTimeline`)
+- Notifications tab (pins the in-app experiment bucket to `ntab_urt` so live `/2/notifications/all.json` and `mentions.json` load natively)
+- Posting tweets (text, images via `upload.x.com/i/media/upload.json`, quote tweets, long-form tweets over 280 characters)
+- Reading full long-form tweets (`NoteTweet`)
+- Deleting tweets, pinning and unpinning
 - Liking and unliking
-- Retweeting and undoing retweets
-- Tweet detail view
-- Profile view and the profile tweet list
+- Tweet detail and conversation threads (translated to 7.29.1's `conversationThread` format with promoted items stripped)
+- Profiles by `@screen_name` or numeric user ID, including accounts with zero posts
+- All profile tabs (Tweets, Tweets & Replies, Media, Likes, Pinned tweets)
+- Bookmarks (list, add, remove)
+- Still-live REST features such as DMs, following, and trends
+- `pic.x.com` to `pic.twitter.com` URL rewrite so images render inline
+- Share sheet actions (copy author's profile URL, set web session, set reply relay)
 
-## What does not work
+## Known X-Side Limitations
 
-- Replies
-- Quote tweets
-- Long-form tweets (over 280 characters)
+Retweets (`CreateRetweet`) work reliably on OAuth 1.0a accounts. On web-session accounts, X intermittently returns HTTP 404 without browser anti-automation headers, so you may need to tap retweet once or twice again. Quote tweets work on the first try.
 
-Replies specifically require device attestation (App Attest) on Twitter's side.
-That mechanism was introduced in iOS 14, so an iOS 9 device cannot produce it.
-The request is built correctly, but the server rejects it with code 37.
-There is no way around this from the tweak.
+Search (`SearchTimeline`) also works across all tabs on OAuth 1.0a accounts. On web-session accounts, X rejects most `SearchTimeline` calls with HTTP 404, so TweetEnabler falls back to `/1.1/search/typeahead.json` to return matching user profiles. Keyword and hashtag tweet search returns empty under web sessions.
 
-## Settings
-
-Available under TweetEnabler in the Settings app. The defaults are usually fine.
-
-| Item | Description |
-| --- | --- |
-| Enabled | Turns the tweak on and off |
-| queryId, features | Used to follow Twitter's API changes (see below) |
-| Verbose log | For troubleshooting; leave off normally |
-| Keychain dump | Development aid; writes secrets in plain text, so leave off |
-| Quit Twitter | Restarts the app so changes take effect |
-
-## When something stops working
-
-Twitter changes GraphQL query identifiers (queryId) and required flags (features)
-without notice. When that happens, the affected action starts failing. You can
-recover by entering the new value in the settings.
-
-1. Open x.com in a desktop browser and open the Network tab of the developer tools
-2. Filter by the operation name (CreateTweet for posting, FavoriteTweet for likes,
-   CreateRetweet for retweets, UserTweets for the profile tweet list)
-3. Perform the action once
-4. Read the queryId out of the recorded request URL
-
-```
-https://x.com/i/api/graphql/hIL9XdleMYEtVXOZVbr8Bg/CreateTweet
-                            ^^^^^^^^^^^^^^^^^^^^^^ this is the queryId
-```
-
-5. Paste it into the matching field in the settings and restart Twitter
-
-The features object can be copied from the request payload the same way.
-Leaving a field empty restores the built-in value.
+Replies are blocked by X on both auth paths (code 37 on OAuth 1.0a; code 226, 344, or empty `tweet_results` on web sessions). To send replies, set up the bundled Cloudflare Worker relay using the official X API v2. See [ReplyRelay/README.md](ReplyRelay/README.md).
 
 ## Troubleshooting
 
-Check these first.
+Check these first:
 
-- Was Twitter fully quit and relaunched?
-- Is the account signed in? Without it there are no credentials to read.
-- Is a Wi-Fi proxy still configured on the device?
+- Did you force-quit and relaunch Twitter?
+- Are you signed in? Without an account there are no credentials to use.
+- Is an old Wi-Fi proxy still configured?
 
-Enabling the verbose log writes to `/var/mobile/te_debug.log`. A healthy run looks
-like this.
-
-```
-intercepted /1.1/statuses/update.json
-rewrote -> CreateTweet
-CreateTweet ok -> translated to v1.1
-```
-
-A line containing `refused: {"errors":[{"code":...}]}` means the server rejected the
-request. Code 37 is the device attestation error and is the known limitation on replies.
-
-Turn the verbose log back off when you are done; it writes on every request.
+X rotates GraphQL `queryId` values and `features` flags without notice. If a specific action suddenly breaks, wait for an updated tweak release or open an issue.
 
 ## Uninstalling
 
-Remove the package and relaunch Twitter. To clean up the leftover files as well:
+Remove the package and relaunch Twitter. To clear the log file too:
 
 ```
-/var/mobile/Library/Preferences/com.himais0giiiin.twenabler.plist
 /var/mobile/te_debug.log
 ```
 
 ## Notes
 
-Credentials stay on the device. The only host contacted is Twitter's API; the tweak
-does not send anything anywhere else.
+Credentials stay on the device. Requests only go to X / Twitter APIs (and your own ReplyRelay Worker if you configure one).
 
-The keychain dump option is kept for development. While enabled it stores secrets in
-plain text, so turn it off afterwards and delete `/var/mobile/te_keychain_dump.txt`.
+There is no Settings app panel; GraphQL query updates and maintenance are handled through tweak releases.
 
-For the profile screen the tweak pins an in-app experiment bucket to the newer
-timeline format. To go back to the old one, set `urt_profile` to `control` in the
-preferences file. This is not normally necessary.
-
-Build instructions and internals are in [BUILDING.md](BUILDING.md).
+Build steps and internals are documented in [BUILDING.md](BUILDING.md).
 
 ## Disclaimer
 
-This software is unofficial and is not affiliated with Twitter (X Corp.) in any way.
-It alters the app's network traffic in a way that is not officially supported, so use
-it at your own risk.
+This software is unofficial and not affiliated with X Corp. It modifies app network traffic in an unsupported way; use it at your own risk.
 
-Requests are signed with the Twitter for iPhone consumer key. That value has been
-publicly known for years, but you should review the relevant terms of service before
-using it. The author accepts no liability for any damage resulting from the use of
-this software.
+OAuth 1.0a signing uses the long-known Twitter for iPhone consumer key. Check X's terms of service before using it. The author is not responsible for any damage caused by using this tweak.
 
 ## License
 

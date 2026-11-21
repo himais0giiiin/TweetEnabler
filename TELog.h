@@ -43,16 +43,62 @@ static inline void TELog(BOOL important, NSString *fmt, ...) {
 #define TE_LOG(...) TELog(YES, __VA_ARGS__)
 #define TE_DBG(...) do { if (gTEDebug) TELog(NO, __VA_ARGS__); } while (0)
 
+static inline BOOL TEIsTwitterHost(NSString *host) {
+    NSString *name = host.lowercaseString;
+    return [name isEqualToString:@"twitter.com"] || [name hasSuffix:@".twitter.com"]
+        || [name isEqualToString:@"x.com"] || [name hasSuffix:@".x.com"];
+}
+
+static inline NSString *TEKnownLoginRoute(NSString *path) {
+    static NSSet *known;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        known = [NSSet setWithObjects:@"/oauth/request_token", @"/oauth/access_token",
+            @"/oauth/authorize", @"/oauth/authenticate", @"/oauth2/token",
+            @"/auth/1/xauth_password.json", @"/1.1/account/verify_credentials.json",
+            @"/1.1/onboarding/task.json", @"/1.1/guest/activate.json",
+            @"/login", @"/sessions", @"/i/flow/login", nil];
+    });
+    return [known member:path ?: @""];
+}
+
+#if TE_LOGIN_DIAG
+// Monotonic deadline, set at launch. Emit only literal labels, including for
+// paths that might contain a username or a one-time credential.
+extern NSTimeInterval gTELoginTraceUntil;
+static inline NSString *TELoginTraceRoute(NSURL *url) {
+    if ([NSProcessInfo processInfo].systemUptime >= gTELoginTraceUntil
+        || !TEIsTwitterHost(url.host)) return nil;
+    NSString *path = url.path;
+    NSString *label = TEKnownLoginRoute(path);
+    if (label) return label;
+    if ([path hasPrefix:@"/auth/"]) return @"other-auth";
+    if ([path hasPrefix:@"/oauth/"]) return @"other-oauth";
+    if ([path hasPrefix:@"/i/flow/"]) return @"other-flow";
+    if ([path hasPrefix:@"/1.1/"]) return @"other-v1.1";
+    return @"other";
+}
+#endif
+
 // Safe to call from the per-request hooks: the whole body is skipped with
 // logging off.
 static inline void TETraceRequest(NSString *where, NSURLRequest *request) {
+#if TE_LOGIN_DIAG
+    NSString *route = TELoginTraceRoute(request.URL);
+    if (route) {
+        NSString *verb = [request.HTTPMethod isEqualToString:@"POST"] ? @"POST"
+            : [request.HTTPMethod isEqualToString:@"GET"] ? @"GET" : @"other-method";
+        TE_LOG(@"login trace request %@ %@", verb, route);
+    }
+#endif
     if (!gTEDebug) return;
-    NSString *u = request.URL.absoluteString;
-    if (![u containsString:@"twitter.com"]) return;
+    NSURL *url = request.URL;
+    if (!TEIsTwitterHost(url.host)) return;
+    NSString *path = url.path;
     NSString *m = request.HTTPMethod ?: @"GET";
     BOOL interesting = [m isEqualToString:@"POST"] || [m isEqualToString:@"PUT"]
-        || [u containsString:@"statuses/update"] || [u containsString:@"graphql"]
-        || [u containsString:@"upload"];
+        || [path containsString:@"statuses/update"] || [path containsString:@"graphql"]
+        || [path containsString:@"upload"];
     if (!interesting) return;
-    TELog(NO, @"[trace] %@ %@ %@", where, m, u);
+    TELog(NO, @"[trace] %@ %@ %@", where, m, url.host);
 }

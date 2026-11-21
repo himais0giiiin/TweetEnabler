@@ -1,11 +1,11 @@
 /* Japanese. Keys mirror en.lproj/Root.strings. */
 
-"INTRO_FOOTER" = "廃止された v1.1 API の呼び出しを現行の GraphQL API に載せ替え、7.29.1 で投稿できるようにします。認証情報は Twitter 自身のキーチェーンから取得するため、設定は不要です。";
+"INTRO_FOOTER" = "廃止された v1.1/v2 API を現行の GraphQL API に載せ替えます。新規ログインは Twitter のログイン画面でパスワード欄に x.com の auth_token Cookie を入力してください。アプリ内 TLS ピンニングも回避します（信頼できるネットワークで使用してください）。";
 
 "ENABLED" = "有効";
 
 "GRAPHQL_GROUP" = "GraphQL";
-"GRAPHQL_FOOTER" = "Twitter 側の仕様変更で特定の操作が失敗するようになったときだけ使います。PC のブラウザで x.com のリクエストを確認し、新しい queryId を貼り付けてください。空欄にすると内蔵の値を使います。";
+"GRAPHQL_FOOTER" = "Twitter 側の仕様変更で特定の操作が失敗するようになったときだけ使います。PC のブラウザで x.com のリクエストを確認し、新しい queryId を貼り付けてください。空欄にすると内蔵の最新値を使います。";
 
 "TWEET" = "ツイート";
 "LIKE" = "いいね";
@@ -13,7 +13,11 @@
 "RETWEET" = "リツイート";
 "UNRETWEET" = "リツイート解除";
 "TWEET_DETAIL" = "ツイート詳細";
+"CONVERSATION" = "会話・リプライ";
+"SEARCH" = "検索";
+"DELETE_TWEET" = "ツイート削除";
 "PROFILE_TWEETS" = "プロフィールの一覧";
+"BOOKMARKS" = "ブックマーク";
 "FEATURES" = "features";
 
 "DEBUG_GROUP" = "デバッグ";
@@ -29,3 +33,4 @@
 "QUIT_MESSAGE" = "Twitter を終了します。次回起動時に設定が反映されます。";
 "QUIT_CANCEL" = "キャンセル";
 "QUIT_CONFIRM" = "終了";
+"REPLY_RELAY" = "返信中継URL";

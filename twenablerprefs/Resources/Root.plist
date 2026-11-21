@@ -29,6 +29,22 @@
 
 		<dict>
 			<key>cell</key>
+			<string>PSEditTextCell</string>
+			<key>label</key>
+			<string>REPLY_RELAY</string>
+			<key>key</key>
+			<string>reply_relay_origin</string>
+			<key>defaults</key>
+			<string>com.himais0giiiin.twenabler</string>
+			<key>placeholder</key>
+			<string>https://…</string>
+			<key>autoCapsType</key>
+			<integer>0</integer>
+			<key>autoCorrectionType</key>
+			<integer>1</integer>
+		</dict>
+		<dict>
+			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>label</key>
 			<string>GRAPHQL_GROUP</string>
@@ -135,11 +151,75 @@
 			<key>cell</key>
 			<string>PSEditTextCell</string>
 			<key>label</key>
+			<string>CONVERSATION</string>
+			<key>key</key>
+			<string>tweet_detail_query_id</string>
+			<key>placeholder</key>
+			<string>TweetDetail</string>
+			<key>defaults</key>
+			<string>com.himais0giiiin.twenabler</string>
+			<key>autoCapsType</key>
+			<integer>0</integer>
+			<key>autoCorrectionType</key>
+			<integer>1</integer>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSEditTextCell</string>
+			<key>label</key>
+			<string>SEARCH</string>
+			<key>key</key>
+			<string>search_query_id</string>
+			<key>placeholder</key>
+			<string>SearchTimeline</string>
+			<key>defaults</key>
+			<string>com.himais0giiiin.twenabler</string>
+			<key>autoCapsType</key>
+			<integer>0</integer>
+			<key>autoCorrectionType</key>
+			<integer>1</integer>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSEditTextCell</string>
+			<key>label</key>
+			<string>DELETE_TWEET</string>
+			<key>key</key>
+			<string>delete_query_id</string>
+			<key>placeholder</key>
+			<string>DeleteTweet</string>
+			<key>defaults</key>
+			<string>com.himais0giiiin.twenabler</string>
+			<key>autoCapsType</key>
+			<integer>0</integer>
+			<key>autoCorrectionType</key>
+			<integer>1</integer>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSEditTextCell</string>
+			<key>label</key>
 			<string>PROFILE_TWEETS</string>
 			<key>key</key>
 			<string>user_tweets_query_id</string>
 			<key>placeholder</key>
 			<string>UserTweets</string>
+			<key>defaults</key>
+			<string>com.himais0giiiin.twenabler</string>
+			<key>autoCapsType</key>
+			<integer>0</integer>
+			<key>autoCorrectionType</key>
+			<integer>1</integer>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSEditTextCell</string>
+			<key>label</key>
+			<string>BOOKMARKS</string>
+			<key>key</key>
+			<string>bookmarks_query_id</string>
+			<key>placeholder</key>
+			<string>Bookmarks</string>
 			<key>defaults</key>
 			<string>com.himais0giiiin.twenabler</string>
 			<key>autoCapsType</key>

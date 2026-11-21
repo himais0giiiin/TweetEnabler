@@ -1,11 +1,10 @@
-// TweetEnabler - Twitter for iPhone 7.29.1 talks to the v1.1 REST API, which
-// is retired. Catch those requests, re-issue them against GraphQL signed with
-// the old Twitter-for-iPhone consumer key (still accepted for OAuth 1.0a), and
-// translate the answer back into the v1.1 shape the app parses.
+// TweetEnabler - Restores login, posting, replies, quotes, likes, retweets,
+// tweet deletion, conversations, search, profiles, media/likes tabs, bookmarks,
+// and pinning in Twitter for iPhone 7.29.1 on iOS 9.
 //
-// The composer posts through -[NSURLSession uploadTaskWithRequest:fromData:],
-// delegate-based, on the default foreground session. The other task creators
-// are hooked too so the media variants can't slip past.
+// Supports both legacy OAuth 1.0a accounts (re-signed with the legacy iPhone
+// consumer key and token secret from Twitter's keychain) and newly logged-in
+// Web-session accounts (auth_token + ct0 via /auth/1/xauth_password.json).
 
 #import <Foundation/Foundation.h>
 #import <CommonCrypto/CommonHMAC.h>
@@ -14,78 +13,88 @@
 #import <errno.h>
 #import <notify.h>
 #import <dlfcn.h>
+#import <objc/runtime.h>
 #import "TELog.h"
+#import "TEConfig.h"
+#import "TEReplyRelay.h"
+#import "TEResponse.h"
+#import "TELogin.h"
 
 BOOL gTEDebug = TE_DEBUG_FORCED;
+static BOOL gTEHasWebSession = NO;
+#if TE_LOGIN_DIAG
+NSTimeInterval gTELoginTraceUntil;
+#endif
 
-// The "Twitter for iPhone" pair, public for years. The key also arrives on the
-// request we're rewriting; only the secret has to live here.
-static NSString *const kConsumerKey    = @"IQKbtAYlXLripLGPWd0HUA";
-static NSString *const kConsumerSecret = @"GgDYlkSvaPxGxC4X8liwpUoqKwwr3lCADbz8A7ADU";
-
-// Captured from a working x.com CreateTweet request.
-static NSString *const kQueryId = @"hIL9XdleMYEtVXOZVbr8Bg";
-static NSString *const kFeaturesJSON = @"{\"premium_content_api_read_enabled\":false,\"communities_web_enable_tweet_community_results_fetch\":true,\"c9s_tweet_anatomy_moderator_badge_enabled\":true,\"responsive_web_grok_analyze_button_fetch_trends_enabled\":false,\"responsive_web_grok_analyze_post_followups_enabled\":true,\"rweb_cashtags_composer_attachment_enabled\":true,\"responsive_web_jetfuel_frame\":true,\"responsive_web_grok_share_attachment_enabled\":true,\"responsive_web_grok_annotations_enabled\":true,\"responsive_web_edit_tweet_api_enabled\":true,\"rweb_conversational_replies_downvote_enabled\":false,\"graphql_is_translatable_rweb_tweet_is_translatable_enabled\":true,\"view_counts_everywhere_api_enabled\":true,\"longform_notetweets_consumption_enabled\":true,\"responsive_web_twitter_article_tweet_consumption_enabled\":true,\"content_disclosure_indicator_enabled\":true,\"content_disclosure_ai_generated_indicator_enabled\":true,\"responsive_web_grok_show_grok_translated_post\":true,\"responsive_web_grok_analysis_button_from_backend\":true,\"post_ctas_fetch_enabled\":false,\"longform_notetweets_rich_text_read_enabled\":true,\"longform_notetweets_inline_media_enabled\":false,\"profile_label_improvements_pcf_label_in_post_enabled\":true,\"responsive_web_profile_redirect_enabled\":true,\"rweb_tipjar_consumption_enabled\":false,\"verified_phone_label_enabled\":false,\"articles_preview_enabled\":true,\"rweb_cashtags_enabled\":true,\"responsive_web_grok_community_note_auto_translation_is_enabled\":true,\"responsive_web_graphql_skip_user_profile_image_extensions_enabled\":false,\"freedom_of_speech_not_reach_fetch_enabled\":true,\"standardized_nudges_misinfo\":true,\"tweet_with_visibility_results_prefer_gql_limited_actions_policy_enabled\":true,\"responsive_web_grok_image_annotation_enabled\":true,\"responsive_web_grok_imagine_annotation_enabled\":true,\"responsive_web_graphql_timeline_navigation_enabled\":true}";
-
-static NSString *const kTweetPath = @"/statuses/update.json";
-
-// Like and retweet are their own mutations, and unlike CreateTweet they take no
-// features, just {"tweet_id": "..."}, so a queryId is all they need.
-static NSString *const kFavoritePath    = @"/favorites/create.json";
-static NSString *const kUnfavoritePath  = @"/favorites/destroy.json";
-static NSString *const kRetweetMarker   = @"/statuses/retweet/";
-static NSString *const kUnretweetMarker = @"/statuses/unretweet/";
-static NSString *const kQueryIdFavorite   = @"lI07N6Otwv1PhnEgXILM7A";
-static NSString *const kQueryIdUnfavorite = @"ZYKSe-w7KEslx3JhSIk5LA";
-static NSString *const kQueryIdRetweet    = @"mbRO74GrOvSfRcJnlMapnQ";
-static NSString *const kQueryIdUnretweet  = @"ZyZigVsNiFO6v1dEks1eWg";
-
-// The app fetches the tweet before it will let you retweet it, so while this
-// 404s the retweet button fails with "tweet not found" without ever sending a
-// request. A GET, so the parameters go in the query string, and it wants its
-// own feature set.
-static NSString *const kShowMarker = @"/statuses/show";
-static NSString *const kQueryIdShow = @"zAz9764BcLZOJ0JU2wrd1A";
-static NSString *const kShowFeaturesJSON = @"{\"creator_subscriptions_tweet_preview_api_enabled\":true,\"premium_content_api_read_enabled\":false,\"communities_web_enable_tweet_community_results_fetch\":true,\"c9s_tweet_anatomy_moderator_badge_enabled\":true,\"responsive_web_grok_analyze_button_fetch_trends_enabled\":false,\"responsive_web_grok_analyze_post_followups_enabled\":false,\"responsive_web_jetfuel_frame\":false,\"responsive_web_grok_share_attachment_enabled\":true,\"articles_preview_enabled\":true,\"responsive_web_edit_tweet_api_enabled\":true,\"graphql_is_translatable_rweb_tweet_is_translatable_enabled\":true,\"view_counts_everywhere_api_enabled\":true,\"longform_notetweets_consumption_enabled\":true,\"responsive_web_twitter_article_tweet_consumption_enabled\":true,\"tweet_awards_web_tipping_enabled\":false,\"responsive_web_grok_show_grok_translated_post\":false,\"responsive_web_grok_analysis_button_from_backend\":false,\"creator_subscriptions_quote_tweet_preview_enabled\":false,\"freedom_of_speech_not_reach_fetch_enabled\":true,\"standardized_nudges_misinfo\":true,\"tweet_with_visibility_results_prefer_gql_limited_actions_policy_enabled\":true,\"longform_notetweets_rich_text_read_enabled\":true,\"longform_notetweets_inline_media_enabled\":true,\"profile_label_improvements_pcf_label_in_post_enabled\":true,\"rweb_tipjar_consumption_enabled\":true,\"verified_phone_label_enabled\":false,\"responsive_web_grok_image_annotation_enabled\":true,\"responsive_web_graphql_skip_user_profile_image_extensions_enabled\":false,\"responsive_web_graphql_timeline_navigation_enabled\":true,\"responsive_web_enhance_cards_enabled\":false}";
-static NSString *const kShowFieldTogglesJSON = @"{\"withArticleRichContentState\":true,\"withArticlePlainText\":false,\"withGrokAnalyze\":false,\"withDisallowedReplyControls\":false}";
-
-// Profile header and tweet list. users/show 404s ("@x doesn't exist") and
-// timeline/user answers 200 with an empty body, so both need replacing. The app
-// asks users/show by user_id and there is no capturable UserByRestId query, but
-// UserTweets embeds the whole author object, so the profile is read out of the
-// timeline response instead.
-static NSString *const kUserShowPath     = @"/users/show.json";
-static NSString *const kUserTimelinePath = @"/timeline/user.json";
-// With the URT bucket forced on the profile screen asks for this instead. Same
-// dead stub, but it wants the URT envelope back.
-static NSString *const kProfileTimelineMarker = @"/timeline/profile/";
-static NSString *const kQueryIdUserTweets    = @"eoJ5zbv51Z_KVl81v9PmLQ";
-static NSString *const kQueryIdUserByScreen  = @"Gb-d6r0vxPOADdG62OEBpQ";
-static NSString *const kUserTweetsFeaturesJSON = @"{\"rweb_video_screen_enabled\":false,\"rweb_cashtags_enabled\":true,\"profile_label_improvements_pcf_label_in_post_enabled\":true,\"responsive_web_profile_redirect_enabled\":true,\"rweb_tipjar_consumption_enabled\":false,\"verified_phone_label_enabled\":false,\"creator_subscriptions_tweet_preview_api_enabled\":true,\"responsive_web_graphql_timeline_navigation_enabled\":true,\"premium_content_api_read_enabled\":false,\"communities_web_enable_tweet_community_results_fetch\":true,\"c9s_tweet_anatomy_moderator_badge_enabled\":true,\"responsive_web_grok_analyze_button_fetch_trends_enabled\":false,\"responsive_web_grok_analyze_post_followups_enabled\":true,\"rweb_cashtags_composer_attachment_enabled\":true,\"responsive_web_jetfuel_frame\":true,\"responsive_web_grok_share_attachment_enabled\":true,\"responsive_web_grok_annotations_enabled\":true,\"articles_preview_enabled\":true,\"responsive_web_edit_tweet_api_enabled\":true,\"rweb_conversational_replies_downvote_enabled\":false,\"graphql_is_translatable_rweb_tweet_is_translatable_enabled\":true,\"view_counts_everywhere_api_enabled\":true,\"longform_notetweets_consumption_enabled\":true,\"responsive_web_twitter_article_tweet_consumption_enabled\":true,\"content_disclosure_indicator_enabled\":true,\"content_disclosure_ai_generated_indicator_enabled\":true,\"responsive_web_grok_show_grok_translated_post\":true,\"responsive_web_grok_analysis_button_from_backend\":true,\"post_ctas_fetch_enabled\":false,\"freedom_of_speech_not_reach_fetch_enabled\":true,\"standardized_nudges_misinfo\":true,\"tweet_with_visibility_results_prefer_gql_limited_actions_policy_enabled\":true,\"longform_notetweets_rich_text_read_enabled\":true,\"longform_notetweets_inline_media_enabled\":false,\"responsive_web_grok_image_annotation_enabled\":true,\"responsive_web_grok_imagine_annotation_enabled\":true,\"responsive_web_grok_community_note_auto_translation_is_enabled\":true,\"responsive_web_enhance_cards_enabled\":false}";
-static NSString *const kUserByScreenFeaturesJSON = @"{\"hidden_profile_subscriptions_enabled\":true,\"profile_label_improvements_pcf_label_in_post_enabled\":true,\"responsive_web_profile_redirect_enabled\":true,\"rweb_tipjar_consumption_enabled\":false,\"verified_phone_label_enabled\":false,\"subscriptions_verification_info_is_identity_verified_enabled\":true,\"subscriptions_verification_info_verified_since_enabled\":true,\"highlights_tweets_tab_ui_enabled\":true,\"responsive_web_twitter_article_notes_tab_enabled\":true,\"subscriptions_feature_can_gift_premium\":true,\"creator_subscriptions_tweet_preview_api_enabled\":true,\"responsive_web_graphql_timeline_navigation_enabled\":true}";
+static NSString *const kXAuthLoginPath         = @"/auth/1/xauth_password.json";
+static NSString *const kTweetPath              = @"/statuses/update.json";
+static NSString *const kDestroyMarker          = @"/statuses/destroy";
+static NSString *const kFavoritePath           = @"/favorites/create.json";
+static NSString *const kUnfavoritePath         = @"/favorites/destroy.json";
+static NSString *const kFavoritesListPath      = @"/favorites/list.json";
+static NSString *const kRetweetMarker          = @"/statuses/retweet/";
+static NSString *const kUnretweetMarker        = @"/statuses/unretweet/";
+static NSString *const kShowMarker             = @"/statuses/show";
+static NSString *const kConversationMarker     = @"/timeline/conversation/";
+static NSString *const kConversationShowPath   = @"/conversation/show.json";
+static NSString *const kUserShowPath           = @"/users/show.json";
+static NSString *const kUsersLookupPath        = @"/users/lookup.json";
+static NSString *const kVerifyCredentialsPath  = @"/account/verify_credentials.json";
+static NSString *const kPinTweetPath           = @"/account/pin_tweet.json";
+static NSString *const kUnpinTweetPath         = @"/account/unpin_tweet.json";
+static NSString *const kUserTimelinePath       = @"/timeline/user.json";
+static NSString *const kStatusesUserTlPath     = @"/statuses/user_timeline.json";
+static NSString *const kStatusesHomeTlPath     = @"/statuses/home_timeline.json";
+static NSString *const kHomeTimelinePath       = @"/timeline/home.json";
+static NSString *const kHomeLatestTimelinePath = @"/timeline/home_latest.json";
+static NSString *const kStatusesMentionsTlPath = @"/statuses/mentions_timeline.json";
+static NSString *const kProfileTimelineMarker  = @"/timeline/profile/";
+static NSString *const kMediaTimelineMarker    = @"/timeline/media/";
+static NSString *const kFavTimelineMarker      = @"/timeline/favorites/";
+static NSString *const kBookmarkTimelinePath   = @"/timeline/bookmark.json";
+static NSString *const kBookmarkAddPath        = @"/bookmark/entries/add.json";
+static NSString *const kBookmarkRemovePath     = @"/bookmark/entries/remove.json";
+static NSString *const kBookmarkDestroyPath    = @"/bookmark/destroy.json";
+static NSString *const kSearchAdaptivePath     = @"/search/adaptive.json";
+static NSString *const kSearchTweetsPath       = @"/search/tweets.json";
+static NSString *const kSearchUniversalPath    = @"/search/universal.json";
 
 typedef NS_ENUM(NSInteger, TEOperation) {
     TEOperationNone = 0,
+    TEOperationXAuthLogin,
     TEOperationTweet,
+    TEOperationDeleteTweet,
     TEOperationFavorite,
     TEOperationUnfavorite,
     TEOperationRetweet,
     TEOperationUnretweet,
     TEOperationShow,
+    TEOperationConversation,
     TEOperationUserShow,
+    TEOperationUsersLookup,
+    TEOperationVerifyCredentials,
+    TEOperationAccountSettings,
     TEOperationUserTimeline,
+    TEOperationUserMedia,
+    TEOperationUserLikes,
+    TEOperationSearch,
+    TEOperationBookmarks,
+    TEOperationBookmarkAdd,
+    TEOperationBookmarkRemove,
+    TEOperationPinTweet,
+    TEOperationUnpinTweet,
+    TEOperationHomeTimeline,
+    TEOperationNotifications,
+    TEOperationWebPassthrough,
 };
 
 // Marks a request we rewrote so the protocol below claims it, and carries the
-// key to its stashed body. Stripped before the request goes out.
+// key to its stashed context. Stripped before the request goes out.
 static NSString *const kTEBodyHeader = @"X-TweetEnabler-Body";
 // Marks the protocol's own request so it doesn't re-enter.
 static NSString *const kTEInternalHeader = @"X-TweetEnabler-Internal";
+static NSString *const kTERelayRequest   = @"X-TweetEnabler-Relay";
 
-// Re-read per intercepted request, so flipping a setting applies to the next
-// one. Loads the bytes by hand instead of +dictionaryWithContentsOfFile: to be
-// able to report why it failed: the plist is often written from the host over
-// AFC, which is where the owner/permission problems come from.
 static NSDictionary *TELoadPrefs(NSString **why) {
     NSError *err = nil;
     NSDictionary *prefs = nil;
@@ -114,7 +123,6 @@ static NSDictionary *TELoadPrefs(NSString **why) {
     return prefs;
 }
 
-// RFC 3986 unreserved set. Cached; percent-encoding runs ~14x per signature.
 static NSCharacterSet *TEUnreservedSet(void) {
     static NSCharacterSet *set;
     static dispatch_once_t once;
@@ -127,7 +135,7 @@ static NSCharacterSet *TEUnreservedSet(void) {
 
 static NSString *TEPctEncode(NSString *s) {
     if (!s) return @"";
-    return [s stringByAddingPercentEncodingWithAllowedCharacters:TEUnreservedSet()];
+    return [s stringByAddingPercentEncodingWithAllowedCharacters:TEUnreservedSet()] ?: @"";
 }
 
 static NSString *TEHmacSha1Base64(NSString *data, NSString *key) {
@@ -139,7 +147,6 @@ static NSString *TEHmacSha1Base64(NSString *data, NSString *key) {
         base64EncodedStringWithOptions:0];
 }
 
-// Pulls oauth_token="XYZ" and friends out of the app's Authorization header.
 static NSString *TEOAuthParam(NSString *header, NSString *key) {
     if (!header) return nil;
     NSRange r = [header rangeOfString:[NSString stringWithFormat:@"%@=\"", key]];
@@ -167,10 +174,17 @@ static NSDictionary *TEParseForm(NSData *body) {
     return m;
 }
 
-// A JSON POST body stays out of the signature base string (the content type is
-// not form-encoded), so those pass queryParams = nil and the six oauth_* keys,
-// written here already sorted, are the entire base. GET parameters do count,
-// and get merged and sorted properly below.
+static NSDictionary *TEParseQuery(NSURL *url) {
+    if (!url.query.length) return @{};
+    return TEParseForm([url.query dataUsingEncoding:NSUTF8StringEncoding]);
+}
+
+static NSString *TEJSONString(id obj) {
+    if (!obj || ![NSJSONSerialization isValidJSONObject:obj]) return nil;
+    NSData *d = [NSJSONSerialization dataWithJSONObject:obj options:0 error:NULL];
+    return d ? [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] : nil;
+}
+
 static NSString *TEBuildOAuthHeader(NSString *method, NSString *baseURL,
                                     NSDictionary *queryParams,
                                     NSString *consumerKey, NSString *consumerSecret,
@@ -199,10 +213,7 @@ static NSString *TEBuildOAuthHeader(NSString *method, NSString *baseURL,
     }
 
     if (queryParams.count) {
-        // Sorted by encoded key, as the spec wants. The header still advertises
-        // only the oauth_* ones.
-        NSMutableArray *pairs = [NSMutableArray arrayWithCapacity:
-            queryParams.count + count];
+        NSMutableArray *pairs = [NSMutableArray arrayWithCapacity:queryParams.count + count];
         for (NSUInteger i = 0; i < count; i++) {
             [pairs addObject:[NSString stringWithFormat:@"%@=%@",
                 TEPctEncode(keys[i]), TEPctEncode(values[i])]];
@@ -224,8 +235,6 @@ static NSString *TEBuildOAuthHeader(NSString *method, NSString *baseURL,
     return header;
 }
 
-// Twitter changes the feature flags without notice, so a `features` string in
-// the prefs takes a fresh capture. The built-in set is parsed once.
 static NSDictionary *TEFeatures(NSDictionary *prefs) {
     id override = prefs[@"features"];
     if ([override isKindOfClass:[NSString class]] && [override length]) {
@@ -239,23 +248,22 @@ static NSDictionary *TEFeatures(NSDictionary *prefs) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         features = [NSJSONSerialization JSONObjectWithData:
-            [kFeaturesJSON dataUsingEncoding:NSUTF8StringEncoding]
+            [kTEFullFeaturesJSON dataUsingEncoding:NSUTF8StringEncoding]
             options:0 error:NULL];
     });
     return features;
 }
 
-// Same for the queryId, which is versioned alongside them.
-static NSString *TEQueryId(NSDictionary *prefs) {
-    id override = prefs[@"query_id"];
-    if ([override isKindOfClass:[NSString class]] && [override length])
-        return override;
-    return kQueryId;
+static NSString *TEFeaturesJSONString(NSDictionary *prefs, NSString *specificOverrideKey) {
+    if (specificOverrideKey.length) {
+        id specific = prefs[specificOverrideKey];
+        if ([specific isKindOfClass:[NSString class]] && [specific length]) return specific;
+    }
+    id override = prefs[@"features"];
+    if ([override isKindOfClass:[NSString class]] && [override length]) return override;
+    return kTEFullFeaturesJSON;
 }
 
-// How the token secret was found in the first place: we run inside Twitter and
-// share its keychain access groups. Writes plaintext secrets to /var/mobile, so
-// it only runs when `dump_keychain` asks for it.
 static void TEDumpKeychain(void) {
     NSMutableString *out = [NSMutableString string];
     NSArray *classes = @[(__bridge id)kSecClassGenericPassword,
@@ -272,11 +280,15 @@ static void TEDumpKeychain(void) {
         [out appendFormat:@"=== class=%@ status=%d ===\n", cls, (int)st];
         if (st != errSecSuccess || !res) continue;
         for (NSDictionary *it in (__bridge_transfer NSArray *)res) {
+            id svc = it[(__bridge id)kSecAttrService];
+            if ([svc isEqual:@"com.himais0giiiin.twenabler.reply-relay"] ||
+                [svc isEqual:kTEWebSessionService])
+                continue;
             NSData *data = it[(__bridge id)kSecValueData];
             NSString *asStr = data ? [[NSString alloc] initWithData:data
                                 encoding:NSUTF8StringEncoding] : nil;
             [out appendFormat:@"svc=%@\n  acct=%@\n  grp=%@\n",
-                it[(__bridge id)kSecAttrService],
+                svc,
                 it[(__bridge id)kSecAttrAccount],
                 it[(__bridge id)kSecAttrAccessGroup]];
             if (asStr) {
@@ -294,14 +306,10 @@ static void TEDumpKeychain(void) {
     TE_LOG(@"keychain dumped to %@ (%lu bytes)", path, (unsigned long)out.length);
 }
 
-// The secret is already on the device: a generic-password item whose account is
-// the oauth_token and whose data is the secret. Asking for it per request means
-// no setup and multi-account for free, since the token comes off the request
-// being signed. `token_secret` in the prefs survives as a manual override.
 static NSString *TESecretFromKeychain(NSString *oauthToken) {
     if (oauthToken.length == 0) return nil;
+    if (TEIsWebSessionToken(oauthToken)) return kTEWebSessionDummySecret;
 
-    // It only changes when the account is re-authenticated.
     static NSMutableDictionary *cache;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ cache = [NSMutableDictionary dictionary]; });
@@ -310,8 +318,6 @@ static NSString *TESecretFromKeychain(NSString *oauthToken) {
         if (hit) return hit;
     }
 
-    // Account-only is the fallback in case another app version files it under a
-    // different service name.
     NSArray *queries = @[
         @{ (__bridge id)kSecAttrService: @"com.twitter.twitter-iphone",
            (__bridge id)kSecAttrAccount: oauthToken },
@@ -342,17 +348,18 @@ static NSString *TESecretFromKeychain(NSString *oauthToken) {
     return nil;
 }
 
-// The read operations put everything in the query string, and for a GET those
-// parameters count towards the signature.
+// Builds a GraphQL GET request signed with either OAuth 1.0a or Web Session auth.
 static NSMutableURLRequest *TEBuildGraphQLGet(NSString *operation,
                                               NSString *queryId,
                                               NSString *variablesJSON,
                                               NSString *featuresJSON,
                                               NSString *fieldTogglesJSON,
                                               NSString *token,
-                                              NSString *tokenSecret) {
-    if (queryId.length == 0 || variablesJSON.length == 0
-        || token.length == 0 || tokenSecret.length == 0) return nil;
+                                              NSString *tokenSecret,
+                                              NSDictionary *webSession) {
+    if (queryId.length == 0 || variablesJSON.length == 0) return nil;
+    BOOL useWeb = (webSession != nil);
+    if (!useWeb && (token.length == 0 || tokenSecret.length == 0)) return nil;
 
     NSMutableDictionary *query = [@{ @"variables": variablesJSON } mutableCopy];
     if (featuresJSON.length)     query[@"features"] = featuresJSON;
@@ -360,470 +367,50 @@ static NSMutableURLRequest *TEBuildGraphQLGet(NSString *operation,
 
     NSString *baseURL = [NSString stringWithFormat:
         @"https://api.twitter.com/graphql/%@/%@", queryId, operation];
-    NSString *auth = TEBuildOAuthHeader(@"GET", baseURL, query,
-        kConsumerKey, kConsumerSecret, token, tokenSecret);
 
+    NSArray *orderedKeys = @[@"variables", @"features", @"fieldToggles"];
     NSMutableArray *parts = [NSMutableArray array];
-    for (NSString *k in query) {
-        [parts addObject:[NSString stringWithFormat:@"%@=%@",
-            TEPctEncode(k), TEPctEncode(query[k])]];
+    for (NSString *k in orderedKeys) {
+        if (query[k]) {
+            [parts addObject:[NSString stringWithFormat:@"%@=%@",
+                TEPctEncode(k), TEPctEncode(query[k])]];
+        }
     }
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:
         [NSURL URLWithString:[baseURL stringByAppendingFormat:@"?%@",
             [parts componentsJoinedByString:@"&"]]]];
     req.HTTPMethod = @"GET";
-    [req setValue:auth forHTTPHeaderField:@"authorization"];
     [req setValue:@"application/json" forHTTPHeaderField:@"accept"];
+
+    if (useWeb) {
+        [req setValue:@"application/json" forHTTPHeaderField:@"content-type"];
+        TEApplyWebSessionToRequest(req, webSession[@"auth_token"], webSession[@"ct0"]);
+    } else {
+        NSString *auth = TEBuildOAuthHeader(@"GET", baseURL, query,
+            kConsumerKey, kConsumerSecret, token, tokenSecret);
+        [req setValue:auth forHTTPHeaderField:@"authorization"];
+    }
     return req;
 }
 
-// Stands in for statuses/show, and runs again after a retweet: CreateRetweet
-// answers with the new id alone, where v1.1 promised the whole tweet.
 static NSMutableURLRequest *TEBuildShowRequest(NSString *tweetId,
                                                NSString *token,
                                                NSString *tokenSecret,
+                                               NSDictionary *webSession,
                                                NSDictionary *prefs) {
     if (tweetId.length == 0) return nil;
-    id queryOverride = prefs[@"show_query_id"];
-    NSString *queryId = ([queryOverride isKindOfClass:[NSString class]]
-        && [queryOverride length]) ? queryOverride : kQueryIdShow;
-    id featuresOverride = prefs[@"show_features"];
-    NSString *features = ([featuresOverride isKindOfClass:[NSString class]]
-        && [featuresOverride length]) ? featuresOverride : kShowFeaturesJSON;
-
-    return TEBuildGraphQLGet(@"TweetResultByRestId", queryId,
-        [NSString stringWithFormat:@"{\"tweetId\":\"%@\",\"withCommunity\":false,"
-            @"\"includePromotedContent\":false,\"withVoice\":false}", tweetId],
-        features, kShowFieldTogglesJSON, token, tokenSecret);
+    NSString *queryId = TEQueryIdForKey(prefs, @"show_query_id", kQueryIdShow);
+    NSString *features = TEFeaturesJSONString(prefs, @"show_features");
+    NSString *vars = TEJSONString(@{
+        @"tweetId": tweetId,
+        @"withCommunity": @NO,
+        @"includePromotedContent": @NO,
+        @"withVoice": @NO,
+    });
+    return TEBuildGraphQLGet(@"TweetResultByRestId", queryId, vars,
+        features, kTEFullFieldTogglesJSON, token, tokenSecret, webSession);
 }
 
-// Serves both timeline/user and users/show by user_id; the response embeds the
-// author, so one query covers both.
-static NSMutableURLRequest *TEBuildUserTweetsRequest(NSString *userId,
-                                                     NSString *token,
-                                                     NSString *tokenSecret,
-                                                     NSDictionary *prefs) {
-    if (userId.length == 0) return nil;
-    id queryOverride = prefs[@"user_tweets_query_id"];
-    NSString *queryId = ([queryOverride isKindOfClass:[NSString class]]
-        && [queryOverride length]) ? queryOverride : kQueryIdUserTweets;
-
-    return TEBuildGraphQLGet(@"UserTweets", queryId,
-        [NSString stringWithFormat:@"{\"userId\":\"%@\",\"count\":40,"
-            @"\"includePromotedContent\":false,"
-            @"\"withQuickPromoteEligibilityTweetFields\":true,"
-            @"\"withVoice\":true}", userId],
-        kUserTweetsFeaturesJSON, @"{\"withArticlePlainText\":false}",
-        token, tokenSecret);
-}
-
-// Everything below turns a GraphQL envelope back into the v1.1 object 7.29.1
-// expects. Without it the tweet posts but the composer says "failed to send"
-// and keeps the draft.
-//
-// `legacy` is already v1.1-shaped; identity and avatar moved out to the wrapper
-// in newer responses.
-static NSDictionary *TEV11UserFromGraphQL(NSDictionary *userResult) {
-    if (![userResult isKindOfClass:[NSDictionary class]]) return nil;
-    if ([userResult[@"user"] isKindOfClass:[NSDictionary class]])
-        userResult = userResult[@"user"];
-
-    NSMutableDictionary *user = [userResult[@"legacy"] mutableCopy]
-        ?: [NSMutableDictionary dictionary];
-    NSString *userId = userResult[@"rest_id"];
-    if (userId.length) {
-        user[@"id_str"] = userId;
-        user[@"id"] = @([userId longLongValue]);
-    }
-    NSDictionary *core = userResult[@"core"];
-    for (NSString *k in @[@"name", @"screen_name", @"created_at"]) {
-        if (core[k]) user[k] = core[k];
-    }
-    NSString *avatar = userResult[@"avatar"][@"image_url"];
-    if (avatar) {
-        user[@"profile_image_url_https"] = avatar;
-        user[@"profile_image_url"] = avatar;
-    }
-    // Newer responses hoist most of the profile out of `legacy` into typed
-    // sub-objects. Without this mapping the header renders blank.
-    NSDictionary *counts = userResult[@"relationship_counts"];
-    if (counts[@"followers"]) user[@"followers_count"] = counts[@"followers"];
-    if (counts[@"following"]) user[@"friends_count"]   = counts[@"following"];
-
-    NSDictionary *tweetCounts = userResult[@"tweet_counts"];
-    if (tweetCounts[@"tweets"])       user[@"statuses_count"] = tweetCounts[@"tweets"];
-    if (tweetCounts[@"media_tweets"]) user[@"media_count"] = tweetCounts[@"media_tweets"];
-
-    if (userResult[@"action_counts"][@"favorites_count"])
-        user[@"favourites_count"] = userResult[@"action_counts"][@"favorites_count"];
-    if (userResult[@"banner"][@"image_url"])
-        user[@"profile_banner_url"] = userResult[@"banner"][@"image_url"];
-    if (userResult[@"location"][@"location"])
-        user[@"location"] = userResult[@"location"][@"location"];
-    if (userResult[@"profile_bio"][@"description"])
-        user[@"description"] = userResult[@"profile_bio"][@"description"];
-    if (userResult[@"profile_bio"][@"entities"])
-        user[@"entities"] = userResult[@"profile_bio"][@"entities"];
-    if (userResult[@"website"][@"url"])
-        user[@"url"] = userResult[@"website"][@"url"];
-    if (userResult[@"privacy"][@"protected"])
-        user[@"protected"] = userResult[@"privacy"][@"protected"];
-    if (userResult[@"verification"][@"verified"])
-        user[@"verified"] = userResult[@"verification"][@"verified"];
-
-    // Drives the Follow/Following button.
-    NSDictionary *perspectives = userResult[@"relationship_perspectives"];
-    for (NSString *k in @[@"following", @"followed_by", @"blocking",
-                          @"blocked_by", @"muting"]) {
-        if (perspectives[k]) user[k] = perspectives[k];
-    }
-    // Timeline users go through a stricter parser than the profile header, and
-    // a user that fails to parse takes every tweet referencing it off screen.
-    // GraphQL dropped these long ago; values below are what a live
-    // /2/timeline/home.json still carries.
-    NSDictionary *defaults = @{
-        @"advertiser_account_service_levels": @[],
-        @"advertiser_account_type":  @"none",
-        @"analytics_type":           @"disabled",
-        @"business_profile_state":   @"none",
-        @"can_media_tag":            @NO,
-        @"contributors_enabled":     @NO,
-        @"default_profile":          @NO,
-        @"default_profile_image":    @NO,
-        @"fast_followers_count":     @0,
-        @"follow_request_sent":      @NO,
-        @"geo_enabled":              @NO,
-        @"has_custom_timelines":     @NO,
-        @"has_extended_profile":     @NO,
-        @"has_no_screen_name":       @NO,
-        @"is_translation_enabled":   @NO,
-        @"is_translator":            @NO,
-        @"lang":                     [NSNull null],
-        @"listed_count":             @0,
-        @"notifications":            @NO,
-        @"pinned_tweet_ids":         @[],
-        @"pinned_tweet_ids_str":     @[],
-        @"profile_background_color": @"F5F8FA",
-        @"profile_background_image_url":
-            @"http://abs.twimg.com/images/themes/theme1/bg.png",
-        @"profile_background_image_url_https":
-            @"https://abs.twimg.com/images/themes/theme1/bg.png",
-        @"profile_background_tile":  @NO,
-        @"profile_interstitial_type": @"",
-        @"profile_link_color":       @"1DA1F2",
-        @"profile_location":         [NSNull null],
-        @"profile_sidebar_border_color": @"C0DEED",
-        @"profile_sidebar_fill_color":   @"DDEEF6",
-        @"profile_text_color":       @"333333",
-        @"profile_use_background_image": @YES,
-        @"require_some_consent":     @NO,
-        @"time_zone":                [NSNull null],
-        @"translator_type":          @"none",
-        @"utc_offset":               [NSNull null],
-        @"withheld_in_countries":    @[],
-    };
-    for (NSString *k in defaults) {
-        if (!user[k]) user[k] = defaults[k];
-    }
-    if (!user[@"normal_followers_count"] && user[@"followers_count"])
-        user[@"normal_followers_count"] = user[@"followers_count"];
-    if (!user[@"description"])  user[@"description"]  = @"";
-    if (!user[@"location"])     user[@"location"]     = @"";
-    if (!user[@"entities"])     user[@"entities"] = @{ @"description": @{@"urls": @[]} };
-
-    if (user[@"id_str"] == nil) return nil;
-    return user;
-}
-
-// `context` carries what the rewrite knew and the response doesn't repeat: the
-// operation and the tweet it acted on.
-static NSDictionary *TEV11TweetFromGraphQL(NSDictionary *json,
-                                           NSDictionary *context) {
-    NSDictionary *data = json[@"data"];
-    NSString *targetId = context[@"id"];
-
-    // [Un]FavoriteTweet answers {"data":{"favorite_tweet":"Done"}}: nothing to
-    // translate, but v1.1 favorites/* returned a tweet and the app wants
-    // something parseable, so acknowledge the state change itself.
-    for (NSString *key in @[@"favorite_tweet", @"unfavorite_tweet"]) {
-        id done = data[key];
-        if (![done isKindOfClass:[NSString class]]) continue;
-        if ([done caseInsensitiveCompare:@"Done"] != NSOrderedSame) return nil;
-        NSMutableDictionary *ack = [@{
-            @"favorited": @([key isEqualToString:@"favorite_tweet"]),
-        } mutableCopy];
-        if (targetId.length) {
-            ack[@"id_str"] = targetId;
-            ack[@"id"] = @([targetId longLongValue]);
-        }
-        return ack;
-    }
-
-    // Every mutation nests the tweet under its own key.
-    NSDictionary *result = data[@"create_tweet"][@"tweet_results"][@"result"];
-    if (![result isKindOfClass:[NSDictionary class]]) {
-        result = data[@"create_retweet"][@"retweet_results"][@"result"];
-    }
-    if (![result isKindOfClass:[NSDictionary class]]) {
-        result = data[@"delete_retweet"][@"source_tweet_results"][@"result"];
-    }
-    if (![result isKindOfClass:[NSDictionary class]]) {
-        result = data[@"tweetResult"][@"result"];   // TweetResultByRestId
-        // Limited-visibility tweets sit one level deeper.
-        if ([result[@"tweet"] isKindOfClass:[NSDictionary class]]) {
-            result = result[@"tweet"];
-        }
-    }
-    NSDictionary *legacy = result[@"legacy"];
-    if (![legacy isKindOfClass:[NSDictionary class]]) {
-        // CreateRetweet gives back only the new retweet's rest_id. Enough to
-        // stop the error and flip the button.
-        NSString *newId = result[@"rest_id"];
-        if (newId.length == 0 && targetId.length == 0) return nil;
-        NSMutableDictionary *ack = [NSMutableDictionary dictionary];
-        NSString *idStr = newId.length ? newId : targetId;
-        ack[@"id_str"] = idStr;
-        ack[@"id"] = @([idStr longLongValue]);
-        ack[@"retweeted"] = @([context[@"op"] isEqualToString:@"CreateRetweet"]);
-        return ack;
-    }
-
-    // full_text, entities, counts and reply ids are all in `legacy` already;
-    // fold the identity fields back in from the wrapper.
-    NSMutableDictionary *tweet = [legacy mutableCopy];
-    NSString *restId = result[@"rest_id"];
-    if (restId.length) {
-        tweet[@"id_str"] = restId;
-        tweet[@"id"] = @([restId longLongValue]);
-    }
-    if (legacy[@"full_text"]) tweet[@"text"] = legacy[@"full_text"];
-    if (result[@"source"]) tweet[@"source"] = result[@"source"];
-
-    NSDictionary *user = TEV11UserFromGraphQL(
-        result[@"core"][@"user_results"][@"result"]);
-    if (user) tweet[@"user"] = user;
-
-    // A read right after the write can still report the old state, so the action
-    // that was just performed wins.
-    NSDictionary *force = context[@"force"];
-    for (NSString *k in force) tweet[k] = force[k];
-    return tweet;
-}
-
-// The unified timeline envelope: every tweet and user hoisted into
-// globalObjects, with the entry list referring to them by id. Shape confirmed
-// against a live /2/timeline/home.json.
-static id TEV11TimelineFromGraphQL(NSDictionary *json, NSString *userId,
-                                   BOOL asArray) {
-    NSDictionary *userResult = json[@"data"][@"user"][@"result"];
-    NSDictionary *timeline = userResult[@"timeline_v2"] ?: userResult[@"timeline"];
-    NSArray *instructions = timeline[@"timeline"][@"instructions"];
-    if (![instructions isKindOfClass:[NSArray class]]) return nil;
-
-    NSMutableDictionary *tweets = [NSMutableDictionary dictionary];
-    NSMutableDictionary *users  = [NSMutableDictionary dictionary];
-    NSMutableArray *outEntries  = [NSMutableArray array];
-    NSMutableArray *ordered     = [NSMutableArray array];  // plain array form
-    NSMutableArray *cursors     = [NSMutableArray array];  // appended last
-
-    NSMutableArray *(^addTweet)(NSDictionary *, NSString *) =
-        ^NSMutableArray *(NSDictionary *itemContent, NSString *sortIndex) {
-        NSDictionary *result = itemContent[@"tweet_results"][@"result"];
-        if ([result[@"tweet"] isKindOfClass:[NSDictionary class]])
-            result = result[@"tweet"];
-        NSDictionary *tweet = TEV11TweetFromGraphQL(
-            @{ @"data": @{ @"tweetResult": @{ @"result": result ?: @{} } } }, @{});
-        NSString *tweetId = tweet[@"id_str"];
-        if (tweetId.length == 0) return nil;
-
-        // globalObjects keeps users separate and the tweet only references one.
-        // The plain array form nests the user, the way v1.1 REST did.
-        NSMutableDictionary *flat = [tweet mutableCopy];
-        NSDictionary *user = flat[@"user"];
-        if (user[@"id_str"]) {
-            users[user[@"id_str"]] = user;
-            flat[@"user_id"] = user[@"id"];
-            flat[@"user_id_str"] = user[@"id_str"];
-        }
-        if (!asArray) [flat removeObjectForKey:@"user"];
-
-        // GraphQL omits keys it has nothing to say about; the v1.1 parser wants
-        // them there as null/false and drops the tweet otherwise. Values taken
-        // from a live /2/timeline/home.json tweet.
-        for (NSString *k in @[@"contributors", @"coordinates", @"geo", @"place",
-                              @"supplemental_language", @"in_reply_to_screen_name",
-                              @"in_reply_to_status_id", @"in_reply_to_status_id_str",
-                              @"in_reply_to_user_id", @"in_reply_to_user_id_str"]) {
-            if (!flat[k]) flat[k] = [NSNull null];
-        }
-        if (!flat[@"truncated"]) flat[@"truncated"] = @NO;
-        if (!flat[@"possibly_sensitive"]) flat[@"possibly_sensitive"] = @NO;
-        if (!flat[@"possibly_sensitive_editable"])
-            flat[@"possibly_sensitive_editable"] = @YES;
-        NSString *conversationId = flat[@"conversation_id_str"];
-        if (conversationId.length && !flat[@"conversation_id"])
-            flat[@"conversation_id"] = @([conversationId longLongValue]);
-        // Replies carry the string form only, but the numeric twin is expected.
-        for (NSString *k in @[@"in_reply_to_status_id", @"in_reply_to_user_id"]) {
-            NSString *str = flat[[k stringByAppendingString:@"_str"]];
-            if ([str isKindOfClass:[NSString class]] && str.length)
-                flat[k] = @([str longLongValue]);
-        }
-
-        tweets[tweetId] = flat;
-        [ordered addObject:flat];
-
-        // A live /2/timeline/home.json sorts by tweet id. GraphQL's own
-        // sortIndex is an unrelated sequence, and the app throws away entries it
-        // can't place against the cursors.
-        [outEntries addObject:@{
-            @"entryId":   [@"tweet-" stringByAppendingString:tweetId],
-            @"sortIndex": tweetId,
-            @"content": @{ @"item": @{ @"content": @{
-                @"tweet": @{ @"id": tweetId, @"displayType": @"Tweet" } } } },
-        }];
-        return outEntries;
-    };
-
-    for (NSDictionary *instruction in instructions) {
-        NSArray *entries = instruction[@"entries"];
-        if (![entries isKindOfClass:[NSArray class]]) continue;
-
-        for (NSDictionary *entry in entries) {
-            NSDictionary *content = entry[@"content"];
-            NSString *sortIndex = entry[@"sortIndex"];
-            NSString *entryType = content[@"entryType"];
-
-            if ([entryType isEqualToString:@"TimelineTimelineCursor"]) {
-                BOOL top = [content[@"cursorType"] isEqualToString:@"Top"];
-                NSMutableDictionary *cursor = [@{
-                    @"value": content[@"value"] ?: @"",
-                    @"cursorType": content[@"cursorType"] ?: @"Bottom",
-                } mutableCopy];
-                if (!top) cursor[@"stopOnEmptyResponse"] = @YES;
-                [cursors addObject:@{
-                    @"top": @(top),
-                    @"entryId": entry[@"entryId"] ?: @"",
-                    @"cursor": cursor,
-                }];
-            } else if ([entryType isEqualToString:@"TimelineTimelineModule"]) {
-                // Self-threads arrive as a module of items.
-                for (NSDictionary *item in content[@"items"]) {
-                    addTweet(item[@"item"][@"itemContent"], sortIndex);
-                }
-            } else {
-                addTweet(content[@"itemContent"], sortIndex);
-            }
-        }
-    }
-
-    // Cursors have to bracket the tweet ids now that those are the sort index,
-    // or every entry lands outside the window: newest+1 above, oldest-1 below.
-    if (outEntries.count) {
-        long long newest = [outEntries.firstObject[@"sortIndex"] longLongValue];
-        long long oldest = [outEntries.lastObject[@"sortIndex"] longLongValue];
-        for (NSDictionary *c in cursors) {
-            BOOL top = [c[@"top"] boolValue];
-            [outEntries addObject:@{
-                @"entryId":   c[@"entryId"],
-                @"sortIndex": [@(top ? newest + 1 : oldest - 1) stringValue],
-                @"content": @{ @"operation": @{ @"cursor": c[@"cursor"] } },
-            }];
-        }
-    }
-
-    TE_LOG(@"timeline: %lu tweets, %lu users, %lu entries (%@)",
-        (unsigned long)tweets.count, (unsigned long)users.count,
-        (unsigned long)outEntries.count, asArray ? @"array" : @"urt");
-    if (tweets.count == 0 && outEntries.count == 0) return nil;
-    if (asArray) return ordered;
-    // The timeline id groups entries client-side. "Profile-<user id>" is a
-    // guess at what a real response uses, hence the override.
-    id prefixOverride = TELoadPrefs(NULL)[@"timeline_id_prefix"];
-    NSString *prefix = [prefixOverride isKindOfClass:[NSString class]]
-        ? prefixOverride : @"Profile-";
-
-    return @{
-        @"globalObjects": @{
-            @"tweets": tweets, @"users": users, @"moments": @{}, @"cards": @{},
-            @"places": @{}, @"media": @{}, @"broadcasts": @{}, @"topics": @{},
-            @"lists": @{},
-        },
-        @"timeline": @{
-            @"id": [prefix stringByAppendingString:userId ?: @""],
-            @"instructions": @[ @{ @"addEntries": @{ @"entries": outEntries } } ],
-            @"responseObjects": @{ @"feedbackActions": @{},
-                                   @"immediateReactions": @{} },
-        },
-    };
-}
-
-// users/show by user_id has no query of its own, so dig the author out of the
-// timeline response instead.
-static NSDictionary *TEV11UserFromTimeline(NSDictionary *json, NSString *userId) {
-    NSDictionary *userResult = json[@"data"][@"user"][@"result"];
-    NSDictionary *timeline = userResult[@"timeline_v2"] ?: userResult[@"timeline"];
-    for (NSDictionary *instruction in timeline[@"timeline"][@"instructions"]) {
-        for (NSDictionary *entry in instruction[@"entries"]) {
-            NSDictionary *content = entry[@"content"];
-            NSArray *candidates = content[@"items"] ?: @[ @{ @"item": content } ];
-            for (NSDictionary *item in candidates) {
-                NSDictionary *itemContent = item[@"item"][@"itemContent"]
-                                         ?: content[@"itemContent"];
-                NSDictionary *result = itemContent[@"tweet_results"][@"result"];
-                if ([result[@"tweet"] isKindOfClass:[NSDictionary class]])
-                    result = result[@"tweet"];
-                NSDictionary *user = TEV11UserFromGraphQL(
-                    result[@"core"][@"user_results"][@"result"]);
-                // Retweets in the timeline belong to someone else.
-                if (user && (userId.length == 0
-                          || [user[@"id_str"] isEqualToString:userId])) return user;
-            }
-        }
-    }
-    return nil;
-}
-
-static id TETranslateResponse(NSDictionary *json, NSDictionary *context) {
-    NSString *op = context[@"op"];
-    if ([op isEqualToString:@"UserTweets"]) {
-        // With the bucket forced on (see TEUrtBucketOverride) the app expects
-        // URT. The plain array form needs `timeline_format` set to "array".
-        id format = TELoadPrefs(NULL)[@"timeline_format"];
-        BOOL asArray = [format isKindOfClass:[NSString class]]
-                    && [format isEqualToString:@"array"];
-        return TEV11TimelineFromGraphQL(json, context[@"id"], asArray);
-    }
-    if ([op isEqualToString:@"UserShowViaTweets"])
-        return TEV11UserFromTimeline(json, context[@"id"]);
-    if ([op isEqualToString:@"UserByScreenName"])
-        return TEV11UserFromGraphQL(json[@"data"][@"user"][@"result"]);
-    return TEV11TweetFromGraphQL(json, context);
-}
-
-// GraphQL reports failures as 200 plus an `errors` array. Back into the v1.1
-// envelope, so the app shows a real error instead of a parse failure.
-static NSData *TEV11ErrorFromGraphQL(NSDictionary *json) {
-    NSArray *errors = json[@"errors"];
-    if (![errors isKindOfClass:[NSArray class]] || errors.count == 0) return nil;
-    NSMutableArray *out = [NSMutableArray array];
-    for (NSDictionary *e in errors) {
-        if (![e isKindOfClass:[NSDictionary class]]) continue;
-        [out addObject:@{ @"code":    e[@"code"] ?: @(131),
-                          @"message": e[@"message"] ?: @"Unknown error" }];
-    }
-    if (out.count == 0) return nil;
-    return [NSJSONSerialization dataWithJSONObject:@{@"errors": out}
-                                           options:0 error:NULL];
-}
-
-// The protocol goes into every session the app creates. It claims only the
-// requests we rewrote (the ones carrying kTEBodyHeader), re-issues them on its
-// own session and hands back the translated response.
-//
-// Rewritten bodies, keyed by the token in that header. Upload tasks turn
-// HTTPBody into a stream before the protocol ever sees the request, so the body
-// travels out of band instead.
 static NSMutableDictionary *TEBodyStash(void) {
     static NSMutableDictionary *stash;
     static dispatch_once_t once;
@@ -843,7 +430,53 @@ static NSURLSession *TEInternalSession(void) {
     return session;
 }
 
+@interface TERelaySessionDelegate : NSObject<NSURLSessionTaskDelegate>
+@end
+@implementation TERelaySessionDelegate
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
+    willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request
+    completionHandler:(void (^)(NSURLRequest *))handler {
+    handler(nil);
+}
+@end
+
+static NSURLSession *TERelaySession(void) {
+    static NSURLSession *session;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+        cfg.HTTPShouldSetCookies = NO;
+        cfg.URLCredentialStorage = nil;
+        cfg.timeoutIntervalForRequest = 35;
+        session = [NSURLSession sessionWithConfiguration:cfg delegate:[TERelaySessionDelegate new] delegateQueue:nil];
+    });
+    return session;
+}
+
+static void TELogReplyResult(NSData *data, NSURLResponse *response, NSError *error) {
+    if (error) {
+        TE_LOG(@"reply transport code=%ld", (long)error.code);
+        return;
+    }
+    NSInteger status = [response isKindOfClass:[NSHTTPURLResponse class]]
+        ? [(NSHTTPURLResponse *)response statusCode] : 0;
+    id json = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+    id errors = [json isKindOfClass:[NSDictionary class]] ? json[@"errors"] : nil;
+    NSMutableArray *codes = [NSMutableArray array];
+    if ([errors isKindOfClass:[NSArray class]]) {
+        for (id entry in errors) {
+            id code = [entry isKindOfClass:[NSDictionary class]] ? entry[@"code"] : nil;
+            if ([code isKindOfClass:[NSNumber class]]) [codes addObject:[code stringValue]];
+        }
+    }
+    TE_LOG(@"reply HTTP=%ld codes=%@", (long)status,
+        codes.count ? [codes componentsJoinedByString:@","] : @"none");
+}
+
 @interface TETweetProtocol : NSURLProtocol
+- (void)te_finishRelay:(NSData *)data response:(NSURLResponse *)response error:(NSError *)error;
+- (void)te_finishWithData:(NSData *)data response:(NSURLResponse *)response error:(NSError *)error;
+- (BOOL)te_fallbackSearchTypeahead:(NSString *)query;
 @end
 
 @implementation TETweetProtocol {
@@ -860,6 +493,22 @@ static NSURLSession *TEInternalSession(void) {
     return request;
 }
 
+- (void)te_deliverJSON:(id)obj status:(NSInteger)status {
+    NSData *body = obj ? [NSJSONSerialization dataWithJSONObject:obj options:0 error:NULL] : [NSData data];
+    if (!body) body = [NSData data];
+    NSHTTPURLResponse *synth = [[NSHTTPURLResponse alloc]
+        initWithURL:self.request.URL
+         statusCode:status
+        HTTPVersion:@"HTTP/1.1"
+       headerFields:@{ @"Content-Type": @"application/json;charset=utf-8",
+                       @"Content-Length": [@(body.length) stringValue] }];
+    id<NSURLProtocolClient> client = self.client;
+    [client URLProtocol:self didReceiveResponse:synth
+        cacheStoragePolicy:NSURLCacheStorageNotAllowed];
+    [client URLProtocol:self didLoadData:body];
+    [client URLProtocolDidFinishLoading:self];
+}
+
 - (void)startLoading {
     NSString *key = [self.request valueForHTTPHeaderField:kTEBodyHeader];
     NSMutableDictionary *stash = TEBodyStash();
@@ -867,19 +516,177 @@ static NSURLSession *TEInternalSession(void) {
         _context = stash[key];
         if (key) [stash removeObjectForKey:key];
     }
-    NSData *body = _context[@"body"];
+    NSString *op = _context[@"op"] ?: @"";
 
+    // Handle /auth/1/xauth_password.json Web-session login emulation.
+    if ([op isEqualToString:@"XAuthWebLogin"]) {
+        NSString *authToken = _context[@"auth_token"];
+        NSString *ct0 = _context[@"ct0"];
+        NSString *viewerQid = _context[@"viewer_qid"];
+        __weak __typeof(self) weakSelf = self;
+        TEPerformWebSessionLogin(TEInternalSession(), authToken, ct0, viewerQid, kTEInternalHeader,
+            ^(NSDictionary *xauthPayload, NSInteger httpStatus, NSString *errMsg) {
+                TETweetProtocol *strongSelf = weakSelf;
+                if (!strongSelf) return;
+                if (xauthPayload && httpStatus == 200) {
+                    gTEHasWebSession = YES;
+                    [strongSelf te_deliverJSON:xauthPayload status:200];
+                } else {
+                    [strongSelf te_deliverJSON:@{
+                        @"errors": @[@{ @"code": @(89), @"message": errMsg ?: @"Login failed" }]
+                    } status:(httpStatus >= 400 ? httpStatus : 401)];
+                }
+            });
+        return;
+    }
+
+    if ([op isEqualToString:@"XAuthGuideError"]) {
+        NSString *msg = _context[@"message"] ?: @"Legacy password login was retired by X. Paste your x.com auth_token cookie in the password field.";
+        [self te_deliverJSON:@{ @"errors": @[@{ @"code": @(32), @"message": msg }] } status:401];
+        return;
+    }
+
+    NSData *body = _context[@"body"];
     NSMutableURLRequest *req = [self.request mutableCopy];
     [req setValue:nil forHTTPHeaderField:kTEBodyHeader];
     [req setValue:@"1" forHTTPHeaderField:kTEInternalHeader];
     if (body) req.HTTPBody = body;
 
+    BOOL isReply = [_context[@"isReply"] boolValue];
     __weak __typeof(self) weakSelf = self;
+    if ([req valueForHTTPHeaderField:kTERelayRequest]) {
+        [req setValue:nil forHTTPHeaderField:kTERelayRequest];
+        NSString *relayKey = _context[@"relayKey"];
+        if (!relayKey.length || !body.length) {
+            [self te_finishRelay:nil response:nil error:nil];
+            return;
+        }
+        [req setValue:[@"Bearer " stringByAppendingString:relayKey] forHTTPHeaderField:@"Authorization"];
+        _task = [TERelaySession() dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+            [weakSelf te_finishRelay:data response:resp error:err];
+        }];
+        [_task resume];
+        return;
+    }
+
+    // Transparent Web-session passthrough for non-translated endpoints.
+    // Build a clean NSHTTPURLResponse without Content-Encoding (NSURLSession already
+    // decompressed the body) and with accurate Content-Length + original request URL.
+    if ([op isEqualToString:@"WebPassthrough"]) {
+        NSDictionary *ws = _context[@"webSession"];
+        NSString *acctId = _context[@"accountId"];
+        NSURL *origURL = _context[@"origURL"] ?: self.request.URL;
+        _task = [TEInternalSession() dataTaskWithRequest:req
+            completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+                TETweetProtocol *strongSelf = weakSelf;
+                if (!strongSelf) return;
+                if (err) {
+                    [strongSelf.client URLProtocol:strongSelf didFailWithError:err];
+                    return;
+                }
+                NSString *newCt0 = TEExtractCt0FromResponse(resp);
+                if (newCt0.length && ws[@"auth_token"]) {
+                    TESaveWebSession(acctId, ws[@"auth_token"], newCt0);
+                }
+                NSInteger status = [resp isKindOfClass:[NSHTTPURLResponse class]]
+                    ? [(NSHTTPURLResponse *)resp statusCode] : 200;
+                NSMutableDictionary *cleanHeaders = [NSMutableDictionary dictionary];
+                if ([resp isKindOfClass:[NSHTTPURLResponse class]]) {
+                    NSDictionary *orig = [(NSHTTPURLResponse *)resp allHeaderFields];
+                    for (NSString *hk in orig) {
+                        NSString *lk = hk.lowercaseString;
+                        if ([lk isEqualToString:@"content-encoding"] ||
+                            [lk isEqualToString:@"content-length"] ||
+                            [lk isEqualToString:@"transfer-encoding"] ||
+                            [lk isEqualToString:@"set-cookie"]) continue;
+                        cleanHeaders[hk] = orig[hk];
+                    }
+                }
+                cleanHeaders[@"Content-Length"] = [@(data.length) stringValue];
+                if (!cleanHeaders[@"Content-Type"] && !cleanHeaders[@"content-type"]) {
+                    cleanHeaders[@"Content-Type"] = @"application/json;charset=utf-8";
+                }
+                NSHTTPURLResponse *outResp = [[NSHTTPURLResponse alloc]
+                    initWithURL:origURL
+                     statusCode:status
+                    HTTPVersion:@"HTTP/1.1"
+                   headerFields:cleanHeaders];
+                if ([origURL.path rangeOfString:@"notifications"].location != NSNotFound ||
+                    [origURL.path rangeOfString:@"activity"].location != NSNotFound ||
+                    [origURL.path rangeOfString:@"media/upload"].location != NSNotFound) {
+                    TE_LOG(@"web passthrough %@ (%@) -> HTTP %ld (%lu bytes)",
+                        origURL.path, origURL.query ?: @"-", (long)status, (unsigned long)data.length);
+                }
+                id<NSURLProtocolClient> client = strongSelf.client;
+                [client URLProtocol:strongSelf didReceiveResponse:outResp
+                    cacheStoragePolicy:NSURLCacheStorageNotAllowed];
+                if (data.length) [client URLProtocol:strongSelf didLoadData:data];
+                [client URLProtocolDidFinishLoading:strongSelf];
+            }];
+        [_task resume];
+        return;
+    }
+
     _task = [TEInternalSession() dataTaskWithRequest:req
         completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
-            [weakSelf te_finishWithData:data response:resp error:err];
+            TETweetProtocol *strongSelf = weakSelf;
+            if (strongSelf) {
+                NSDictionary *ws = strongSelf->_context[@"webSession"];
+                NSString *newCt0 = TEExtractCt0FromResponse(resp);
+                if (newCt0.length && ws[@"auth_token"]) {
+                    TESaveWebSession(strongSelf->_context[@"accountId"], ws[@"auth_token"], newCt0);
+                }
+            }
+            if (isReply && strongSelf) TELogReplyResult(data, resp, err);
+            [strongSelf te_finishWithData:data response:resp error:err];
         }];
     [_task resume];
+}
+
+- (void)te_finishRelay:(NSData *)data response:(NSURLResponse *)response error:(NSError *)error {
+    NSInteger status = [response isKindOfClass:[NSHTTPURLResponse class]]
+        ? [(NSHTTPURLResponse *)response statusCode] : 0;
+    id result = !error && data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+    NSDictionary *json = [result isKindOfClass:[NSDictionary class]] ? result : nil;
+    id profile = json[@"user"];
+    NSString *postID = json[@"id"];
+    NSString *accountID = _context[@"relayAccount"];
+    NSDictionary *out;
+    if (status >= 200 && status < 300 && TEIsDecimalID(postID) &&
+        [profile isKindOfClass:[NSDictionary class]] && [profile[@"id"] isEqual:accountID]) {
+        NSString *parentID = _context[@"relayParent"];
+        NSString *text = _context[@"relayText"];
+        NSDateFormatter *formatter = [NSDateFormatter new];
+        formatter.locale = [[NSLocale alloc] initWithLocaleIdentifier:@"en_US_POSIX"];
+        formatter.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
+        formatter.dateFormat = @"EEE MMM dd HH:mm:ss Z yyyy";
+        out = @{@"id": @([postID longLongValue]), @"id_str": postID, @"text": text, @"full_text": text,
+                @"created_at": [formatter stringFromDate:[NSDate date]],
+                @"in_reply_to_status_id": @([parentID longLongValue]), @"in_reply_to_status_id_str": parentID,
+                @"entities": @{@"urls": @[], @"hashtags": @[], @"user_mentions": @[]},
+                @"user": @{@"id": @([accountID longLongValue]), @"id_str": accountID,
+                           @"name": profile[@"name"] ?: profile[@"username"],
+                           @"screen_name": profile[@"username"],
+                           @"profile_image_url_https": profile[@"profile_image_url"] ?: @""}};
+        status = 200;
+    } else {
+        NSString *kind = json[@"error"];
+        NSString *message = @"Reply delivery could not be confirmed. Check the thread before retrying.";
+        if ([kind isEqual:@"pairing_required"] || ![_context[@"relayKey"] length])
+            message = @"Set up the TweetEnabler reply relay in Twitter's share menu.";
+        else if ([kind isEqual:@"account_mismatch"])
+            message = @"The relay is connected to a different X account.";
+        else if ([kind isEqual:@"x_rejected_reply"])
+            message = @"X rejected the reply. Pay-per-use replies require a mention or quote from the original author.";
+        else if ([kind isEqual:@"authorization_unavailable"])
+            message = @"The reply relay could not refresh its authorization. Reconnect if the error persists.";
+        else if ([kind isEqual:@"invalid_reply"])
+            message = @"The reply relay requires a text reply with a valid reply target.";
+        if (status < 400 || status > 599) status = 502;
+        out = @{@"errors": @[@{@"code": @131, @"message": message}]};
+    }
+    TE_LOG(@"reply relay result HTTP=%ld", (long)status);
+    [self te_deliverJSON:out status:status];
 }
 
 - (void)te_finishWithData:(NSData *)data
@@ -899,16 +706,45 @@ static NSURLSession *TEInternalSession(void) {
     NSInteger status = [response isKindOfClass:[NSHTTPURLResponse class]]
         ? ((NSHTTPURLResponse *)response).statusCode : 0;
 
+    // Fallback: if Web SearchTimeline is 404-gated by X's anti-bot check,
+    // query /1.1/search/typeahead.json so user search still returns clickable profiles.
+    if ([op isEqualToString:@"SearchTimeline"] && status == 404 && data.length == 0 &&
+        _context[@"webSession"] && ![_context[@"fallbackTried"] boolValue]) {
+        NSString *q = _context[@"id"] ?: @"";
+        if (q.length && [self te_fallbackSearchTypeahead:q]) return;
+    }
+
+    // Handle SearchTypeaheadFallback response directly.
+    if ([op isEqualToString:@"SearchTypeaheadFallback"]) {
+        id translated = (status >= 200 && status < 300 && [json isKindOfClass:[NSDictionary class]])
+            ? TEV11SearchFallbackFromTypeahead(json, _context[@"id"], [_context[@"v11Search"] boolValue])
+            : nil;
+        if (translated) {
+            TE_LOG(@"SearchTimeline 404 -> typeahead user fallback ok (q=%@)", _context[@"id"] ?: @"");
+            [self te_deliverJSON:translated status:200];
+            return;
+        }
+    }
+
     NSData *out = nil;
     if ([json isKindOfClass:[NSDictionary class]]) {
-        id translated = TETranslateResponse(json, _context);
+        NSData *serverError = TEV11ErrorFromGraphQL(json);
+        BOOL mutation = (_context[@"body"] != nil) &&
+                        ![op isEqualToString:@"HomeTimeline"] &&
+                        ![op isEqualToString:@"HomeLatestTimeline"];
+        BOOL success = status >= 200 && status < 300;
+        BOOL needsPrefs = [op isEqualToString:@"UserTweets"] ||
+                          [op isEqualToString:@"UserTweetsAndReplies"] ||
+                          [op isEqualToString:@"UserRepliesTimeline"];
+        id translated = success && !(mutation && serverError)
+            ? TETranslateResponse(json, _context, needsPrefs ? TELoadPrefs(NULL) : nil) : nil;
         NSDictionary *tweet = [translated isKindOfClass:[NSDictionary class]]
-            ? translated : nil;   // a timeline comes back as a list
+            ? translated : nil;
 
-        // The engagement mutations answer with an id, or just "Done", where
-        // v1.1 returned the whole tweet. Without it the app reverts the button,
-        // so go and fetch the real object before replying.
-        if (tweet && !tweet[@"user"]) {
+        // Second leg for engagement mutations that only return "Done" or an ID.
+        if (tweet && !tweet[@"user"] &&
+            ([op isEqualToString:@"CreateRetweet"] || [op isEqualToString:@"DeleteRetweet"] ||
+             [op isEqualToString:@"FavoriteTweet"] || [op isEqualToString:@"UnfavoriteTweet"])) {
             NSString *fetchId = nil;
             NSDictionary *force = nil;
             if ([op isEqualToString:@"CreateRetweet"]) {
@@ -926,25 +762,39 @@ static NSURLSession *TEInternalSession(void) {
             if (fetchId.length && [self te_fetchTweet:fetchId force:force]) return;
         }
         if (translated) {
-            out = [NSJSONSerialization dataWithJSONObject:translated
-                                                  options:0 error:NULL];
+            out = [NSJSONSerialization dataWithJSONObject:translated options:0 error:NULL];
             status = 200;
             TE_LOG(@"%@ ok -> translated to v1.1 (id=%@)", op,
-                tweet[@"id_str"] ?: @"(list)");
-            // Kept around to diff against a captured live response.
+                tweet[@"id_str"] ?: @"(collection)");
             if (gTEDebug && [op isEqualToString:@"UserTweets"]) {
                 [out writeToFile:@"/var/mobile/te_last_timeline.json" atomically:YES];
             }
-        } else if ((out = TEV11ErrorFromGraphQL(json))) {
-            // 200 with errors means understood and refused.
-            if (status == 200) status = 403;
+        } else if ((out = serverError)) {
+            if (success) status = 403;
+            // Give an actionable hint when X blocks direct replies with code 226 or 37.
+            if ([_context[@"isReply"] boolValue] && [json[@"errors"] isKindOfClass:[NSArray class]]) {
+                for (id e in json[@"errors"]) {
+                    NSInteger code = [e isKindOfClass:[NSDictionary class]] ? [e[@"code"] integerValue] : 0;
+                    if (code == 226 || code == 37 || code == 344) {
+                        BOOL ja = [[[NSLocale preferredLanguages] firstObject] hasPrefix:@"ja"];
+                        NSString *hint = ja
+                            ? @"Xが直接リプライを制限しています(code %ld)。共有メニューからReplyRelayを設定するとリプライ送信できます。"
+                            : @"X blocked direct replies (code %ld). Configure TweetEnabler ReplyRelay from Twitter's share menu to send replies.";
+                        NSDictionary *wrapped = @{
+                            @"errors": @[@{ @"code": @(code),
+                                            @"message": [NSString stringWithFormat:hint, (long)code] }]
+                        };
+                        NSData *wData = [NSJSONSerialization dataWithJSONObject:wrapped options:0 error:NULL];
+                        if (wData) out = wData;
+                        break;
+                    }
+                }
+            }
             TE_LOG(@"%@ refused: %@", op,
                 [[NSString alloc] initWithData:out encoding:NSUTF8StringEncoding]);
         }
     }
     if (!out) {
-        // Unrecognised shape. Hand over what the server said and let the app
-        // make of it what it can.
         TE_LOG(@"%@ response not translatable (status=%ld, %lu bytes): %@", op,
             (long)status, (unsigned long)data.length,
             [[NSString alloc] initWithData:data ?: [NSData data]
@@ -964,19 +814,43 @@ static NSURLSession *TEInternalSession(void) {
     [client URLProtocolDidFinishLoading:self];
 }
 
-// Second leg of an engagement action: resolve the id into the object v1.1 would
-// have returned, with `force` pinning the fields the action just changed. NO
-// means it couldn't run and the caller should reply directly.
+- (BOOL)te_fallbackSearchTypeahead:(NSString *)query {
+    NSDictionary *ws = _context[@"webSession"];
+    if (!ws || !query.length) return NO;
+    NSString *urlStr = [NSString stringWithFormat:
+        @"https://x.com/i/api/1.1/search/typeahead.json?q=%@&src=search_box&result_type=users,topics",
+        TEPctEncode(query)];
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlStr]];
+    req.HTTPMethod = @"GET";
+    [req setValue:@"1" forHTTPHeaderField:kTEInternalHeader];
+    [req setValue:@"application/json" forHTTPHeaderField:@"accept"];
+    TEApplyWebSessionToRequest(req, ws[@"auth_token"], ws[@"ct0"]);
+
+    NSMutableDictionary *next = [_context mutableCopy];
+    next[@"op"] = @"SearchTypeaheadFallback";
+    next[@"fallbackTried"] = @YES;
+    _context = next;
+
+    __weak __typeof(self) weakSelf = self;
+    _task = [TEInternalSession() dataTaskWithRequest:req
+        completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+            [weakSelf te_finishWithData:data response:resp error:err];
+        }];
+    [_task resume];
+    return YES;
+}
+
 - (BOOL)te_fetchTweet:(NSString *)tweetId force:(NSDictionary *)force {
     NSMutableURLRequest *req = TEBuildShowRequest(tweetId, _context[@"token"],
-        _context[@"secret"], TELoadPrefs(NULL));
+        _context[@"secret"], _context[@"webSession"], TELoadPrefs(NULL));
     if (!req) return NO;
 
     TE_DBG(@"%@ -> fetching full tweet %@", _context[@"op"], tweetId);
-    // Retagged as the show operation so the reply is translated as a tweet.
     NSMutableDictionary *next = [@{ @"op": @"TweetResultByRestId",
                                     @"id": tweetId ?: @"" } mutableCopy];
     if (force) next[@"force"] = force;
+    if (_context[@"webSession"]) next[@"webSession"] = _context[@"webSession"];
+    if (_context[@"accountId"]) next[@"accountId"] = _context[@"accountId"];
     _context = next;
 
     __weak __typeof(self) weakSelf = self;
@@ -995,8 +869,6 @@ static NSURLSession *TEInternalSession(void) {
 
 @end
 
-// protocolClasses is read once, when the session is built, which is why the
-// class methods are hooked further down.
 static void TEInstallProtocol(NSURLSessionConfiguration *cfg) {
     if (!cfg || cfg.HTTPAdditionalHeaders[kTEInternalHeader]) return;
     NSArray *classes = cfg.protocolClasses ?: @[];
@@ -1005,217 +877,676 @@ static void TEInstallProtocol(NSURLSessionConfiguration *cfg) {
         arrayByAddingObjectsFromArray:classes];
 }
 
-// Runs on every task the app creates, so the common case (not ours) has to fall
-// out after one suffix comparison. No -absoluteString, no substring scan.
-static TEOperation TEClassify(NSURLRequest *request, NSString **tweetId) {
+static NSString *TEPathLastId(NSString *path) {
+    NSString *last = [path.lastPathComponent stringByDeletingPathExtension];
+    return last.length ? last : nil;
+}
+
+static TEOperation TEClassify(NSURLRequest *request, NSString **subjectId) {
     NSString *path = request.URL.path;
+    if (!path.length) return TEOperationNone;
+
+    if ([path hasSuffix:kXAuthLoginPath]) return TEOperationXAuthLogin;
     if ([path hasSuffix:kTweetPath])      return TEOperationTweet;
     if ([path hasSuffix:kFavoritePath])   return TEOperationFavorite;
     if ([path hasSuffix:kUnfavoritePath]) return TEOperationUnfavorite;
-    // /1.1/statuses/[un]retweet/<tweet id>.json, id in the path. Unretweet has
-    // to be checked first, since its path also ends in "retweet/<id>.json".
+    if ([path hasSuffix:kBookmarkAddPath]) return TEOperationBookmarkAdd;
+    if ([path hasSuffix:kBookmarkRemovePath] || [path hasSuffix:kBookmarkDestroyPath])
+        return TEOperationBookmarkRemove;
+    if ([path hasSuffix:kPinTweetPath])   return TEOperationPinTweet;
+    if ([path hasSuffix:kUnpinTweetPath]) return TEOperationUnpinTweet;
+    if ([path hasSuffix:kVerifyCredentialsPath]) return TEOperationVerifyCredentials;
+    if ([path hasSuffix:kUsersLookupPath]) return TEOperationUsersLookup;
+    if ([path hasSuffix:kBookmarkTimelinePath]) return TEOperationBookmarks;
+    if ([path hasSuffix:kStatusesHomeTlPath] || [path hasSuffix:kHomeTimelinePath] ||
+        [path hasSuffix:kHomeLatestTimelinePath])
+        return TEOperationHomeTimeline;
+    if ([path hasSuffix:kStatusesMentionsTlPath])
+        return TEOperationNotifications;
+    if ([path hasSuffix:kSearchAdaptivePath] || [path hasSuffix:kSearchTweetsPath] ||
+        [path hasSuffix:kSearchUniversalPath])
+        return TEOperationSearch;
+
+    // /1.1/statuses/destroy/<id>.json or /1.1/statuses/destroy.json
+    if ([path rangeOfString:kDestroyMarker].location != NSNotFound) {
+        NSString *last = TEPathLastId(path);
+        if (subjectId && last.length && ![last isEqualToString:@"destroy"]) *subjectId = last;
+        return TEOperationDeleteTweet;
+    }
+
+    // /1.1/statuses/[un]retweet/<id>.json (check unretweet first!)
     BOOL unretweet = [path rangeOfString:kUnretweetMarker].location != NSNotFound;
     if (unretweet || [path rangeOfString:kRetweetMarker].location != NSNotFound) {
-        if (tweetId) *tweetId = [path.lastPathComponent stringByDeletingPathExtension];
+        if (subjectId) *subjectId = TEPathLastId(path);
         return unretweet ? TEOperationUnretweet : TEOperationRetweet;
     }
-    // /2/timeline/profile/<user id>.json, the URT form, id in the path.
+
+    // /2/timeline/conversation/<id>.json or /1.1/conversation/show.json
+    if ([path rangeOfString:kConversationMarker].location != NSNotFound) {
+        if (subjectId) *subjectId = TEPathLastId(path);
+        return TEOperationConversation;
+    }
+    if ([path hasSuffix:kConversationShowPath]) {
+        NSDictionary *q = TEParseQuery(request.URL);
+        if (subjectId) *subjectId = q[@"id"];
+        return TEOperationConversation;
+    }
+
+    // /2/timeline/profile/<id>.json
     if ([path rangeOfString:kProfileTimelineMarker].location != NSNotFound) {
-        if (tweetId) *tweetId = [path.lastPathComponent stringByDeletingPathExtension];
+        if (subjectId) *subjectId = TEPathLastId(path);
         return TEOperationUserTimeline;
     }
-    // Profile endpoints carry their subject in the query string.
-    if ([path hasSuffix:kUserShowPath] || [path hasSuffix:kUserTimelinePath]) {
-        BOOL isTimeline = [path hasSuffix:kUserTimelinePath];
-        // users/show uses user_id (or screen_name); timeline/user uses id.
-        NSArray *wanted = isTimeline ? @[@"id="] : @[@"user_id=", @"screen_name="];
-        for (NSString *pair in [request.URL.query componentsSeparatedByString:@"&"]) {
-            for (NSString *prefix in wanted) {
-                if (![pair hasPrefix:prefix]) continue;
-                if (tweetId) *tweetId = [pair substringFromIndex:prefix.length];
-                break;
-            }
-            if (tweetId && *tweetId) break;
-        }
+    // /2/timeline/media/<id>.json
+    if ([path rangeOfString:kMediaTimelineMarker].location != NSNotFound) {
+        if (subjectId) *subjectId = TEPathLastId(path);
+        return TEOperationUserMedia;
+    }
+    // /2/timeline/favorites/<id>.json or /1.1/favorites/list.json
+    if ([path rangeOfString:kFavTimelineMarker].location != NSNotFound) {
+        if (subjectId) *subjectId = TEPathLastId(path);
+        return TEOperationUserLikes;
+    }
+    if ([path hasSuffix:kFavoritesListPath]) {
+        NSDictionary *q = TEParseQuery(request.URL);
+        if (subjectId) *subjectId = q[@"user_id"] ?: q[@"screen_name"];
+        return TEOperationUserLikes;
+    }
+
+    // /1.1/users/show.json, /1.1/timeline/user.json, /1.1/statuses/user_timeline.json
+    if ([path hasSuffix:kUserShowPath] || [path hasSuffix:kUserTimelinePath] ||
+        [path hasSuffix:kStatusesUserTlPath]) {
+        BOOL isTimeline = [path hasSuffix:kUserTimelinePath] || [path hasSuffix:kStatusesUserTlPath];
+        NSDictionary *q = TEParseQuery(request.URL);
+        if (subjectId) *subjectId = q[@"user_id"] ?: q[@"id"] ?: q[@"screen_name"];
         return isTimeline ? TEOperationUserTimeline : TEOperationUserShow;
     }
-    // /1.1/statuses/show/<id>.json, or /1.1/statuses/show.json?id=<id>
+
+    // /1.1/statuses/show/<id>.json or /1.1/statuses/show.json?id=<id>
     if ([path rangeOfString:kShowMarker].location != NSNotFound) {
-        NSString *last = [path.lastPathComponent stringByDeletingPathExtension];
+        NSString *last = TEPathLastId(path);
         if ([last isEqualToString:@"show"]) {
-            for (NSString *pair in [request.URL.query componentsSeparatedByString:@"&"]) {
-                if (![pair hasPrefix:@"id="]) continue;
-                last = [pair substringFromIndex:3];
-                break;
-            }
+            NSDictionary *q = TEParseQuery(request.URL);
+            last = q[@"id"];
         }
-        if (tweetId) *tweetId = last;
+        if (subjectId) *subjectId = last;
         return TEOperationShow;
+    }
+
+    // Fast exit for normal OAuth 1.0a users: zero extra header/host scanning on hot path.
+    if (!gTEHasWebSession) return TEOperationNone;
+
+    if (TEIsTwitterHost(request.URL.host)) {
+        NSString *authHeader = [request valueForHTTPHeaderField:@"authorization"];
+        NSString *tok = TEOAuthParam(authHeader, @"oauth_token");
+        if (TEIsWebSessionToken(tok)) {
+            return TEOperationWebPassthrough;
+        }
     }
     return TEOperationNone;
 }
 
-static inline BOOL TEIsTweetPost(NSURLRequest *request) {
+static inline BOOL TEIsInterceptedRequest(NSURLRequest *request) {
     return TEClassify(request, NULL) != TEOperationNone;
 }
 
-// Returns the rewritten request, or nil to leave the original alone. formBody
-// is the app's form body, from request.HTTPBody or an upload task's data/file.
-// Where getting hold of it is expensive (reading an upload file off disk),
-// callers check TEIsTweetPost() first.
+static NSDictionary *TECreateTweetVariables(NSDictionary *form) {
+    NSString *status = form[@"status"] ?: @"";
+    NSMutableArray *mediaEntities = [NSMutableArray array];
+    NSString *mediaIds = form[@"media_ids"];
+    if (mediaIds.length) {
+        NSCharacterSet *ws = [NSCharacterSet whitespaceCharacterSet];
+        for (NSString *mid in [mediaIds componentsSeparatedByString:@","]) {
+            NSString *t = [mid stringByTrimmingCharactersInSet:ws];
+            if (t.length) [mediaEntities addObject:@{@"media_id": t,
+                                                    @"tagged_users": @[]}];
+        }
+    }
+    NSString *sensitive = form[@"possibly_sensitive"];
+    BOOL possiblySensitive = [sensitive isEqualToString:@"true"]
+                          || [sensitive isEqualToString:@"1"];
+
+    NSMutableDictionary *variables = [NSMutableDictionary dictionary];
+    variables[@"tweet_text"] = status;
+    variables[@"dark_request"] = @NO;
+    variables[@"semantic_annotation_ids"] = @[];
+    variables[@"media"] = @{ @"media_entities": mediaEntities,
+                             @"possibly_sensitive": @(possiblySensitive) };
+
+    NSString *replyTo = form[@"in_reply_to_status_id"];
+    if (replyTo.length) {
+        NSMutableArray *excludedUsers = [NSMutableArray array];
+        for (NSString *part in [form[@"exclude_reply_user_ids"] componentsSeparatedByString:@","]) {
+            NSString *userID = [part stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+            if (userID.length) [excludedUsers addObject:userID];
+        }
+        variables[@"reply"] = @{ @"in_reply_to_tweet_id": replyTo,
+                                 @"exclude_reply_user_ids": excludedUsers };
+    }
+    NSString *attachmentURL = form[@"attachment_url"];
+    if (attachmentURL.length) {
+        variables[@"attachment_url"] = attachmentURL;
+    }
+    return variables;
+}
+
+static NSMutableURLRequest *TEBuildRelayReply(NSString *origin, NSString *token, NSDictionary *variables) {
+    NSString *parentID = variables[@"reply"][@"in_reply_to_tweet_id"];
+    NSString *accountID = [[token componentsSeparatedByString:@"-"] firstObject];
+    NSString *text = variables[@"tweet_text"];
+    if (!TEIsDecimalID(parentID) || !TEIsDecimalID(accountID) || !text.length ||
+        variables[@"attachment_url"] || [variables[@"media"][@"media_entities"] count]) return nil;
+
+    NSString *relayKey = TEReadRelayKey(origin);
+    NSData *body = [NSJSONSerialization dataWithJSONObject:@{@"parent_id": parentID,
+        @"account_id": accountID, @"text": text,
+        @"exclude_reply_user_ids": variables[@"reply"][@"exclude_reply_user_ids"]}
+        options:0 error:NULL];
+    if (!body) return nil;
+    NSString *bodyKey = [[NSUUID UUID] UUIDString];
+    NSMutableDictionary *stash = TEBodyStash();
+    @synchronized (stash) {
+        if (stash.count > 16) [stash removeAllObjects];
+        stash[bodyKey] = @{@"relayKey": relayKey ?: @"", @"body": body,
+            @"relayAccount": accountID, @"relayParent": parentID, @"relayText": text};
+    }
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:
+        [NSURL URLWithString:[origin stringByAppendingString:@"/reply"]]];
+    request.HTTPMethod = @"POST";
+    if (relayKey.length) request.HTTPBody = body;
+    request.HTTPShouldHandleCookies = NO;
+    [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    [request setValue:bodyKey forHTTPHeaderField:kTEBodyHeader];
+    [request setValue:@"1" forHTTPHeaderField:kTERelayRequest];
+    return request;
+}
+
+static NSString *TEStashContext(NSDictionary *context) {
+    NSString *key = [[NSUUID UUID] UUIDString];
+    NSMutableDictionary *stash = TEBodyStash();
+    @synchronized (stash) {
+        if (stash.count > 24) [stash removeAllObjects];
+        stash[key] = context;
+    }
+    return key;
+}
+
 static NSMutableURLRequest *TEBuildRewrite(NSURLRequest *request, NSData *formBody) {
-    NSString *tweetId = nil;
-    TEOperation op = TEClassify(request, &tweetId);
+    NSString *subjectId = nil;
+    TEOperation op = TEClassify(request, &subjectId);
     if (op == TEOperationNone) return nil;
 
     NSString *prefsError = nil;
     NSDictionary *prefs = TELoadPrefs(&prefsError);
 
-    // Absent means on, so a fresh install works with no prefs at all.
     id enabled = prefs[@"enabled"];
     if ([enabled respondsToSelector:@selector(boolValue)] && ![enabled boolValue]) {
         TE_LOG(@"disabled in settings; leaving request untouched");
         return nil;
     }
-    TE_LOG(@"intercepted %@ (bodyLen=%lu)", request.URL.path,
-        (unsigned long)formBody.length);
+
+    // Fast path for Web-session passthrough BEFORE parsing binary/multipart bodies (e.g. media uploads).
+    if (op == TEOperationWebPassthrough) {
+        NSString *authHeader = [request valueForHTTPHeaderField:@"authorization"];
+        NSString *token = TEOAuthParam(authHeader, @"oauth_token");
+        NSString *accountId = TEAccountIDFromToken(token);
+        NSDictionary *webSession = TEIsWebSessionToken(token) ? TEReadWebSession(accountId) : nil;
+        if (!webSession) {
+            TE_LOG(@"ERROR: web-session token missing in keychain for %@", accountId ?: @"(unknown)");
+            return nil;
+        }
+        NSMutableURLRequest *req = [request mutableCopy];
+        TEApplyWebSessionToRequest(req, webSession[@"auth_token"], webSession[@"ct0"]);
+        NSMutableDictionary *ctx = [@{
+            @"op": @"WebPassthrough",
+            @"webSession": webSession,
+            @"accountId": accountId ?: @"default",
+            @"origURL": request.URL,
+        } mutableCopy];
+        if (formBody.length) {
+            ctx[@"body"] = formBody;
+            [req setValue:[NSString stringWithFormat:@"%lu", (unsigned long)formBody.length]
+                forHTTPHeaderField:@"Content-Length"];
+        }
+        [req setValue:TEStashContext(ctx) forHTTPHeaderField:kTEBodyHeader];
+        TE_DBG(@"web passthrough -> %@", req.URL.path);
+        return req;
+    }
+
+    NSMutableDictionary *form = [TEParseQuery(request.URL) mutableCopy];
+    [form addEntriesFromDictionary:TEParseForm(formBody)];
+
+    // --- 1. Legacy Login (/auth/1/xauth_password.json) -> Web-Session Login Emulation ---
+    if (op == TEOperationXAuthLogin) {
+        TE_LOG(@"intercepted legacy login /auth/1/xauth_password.json");
+        NSString *uInput = form[@"x_auth_username"] ?: @"";
+        NSString *pInput = form[@"x_auth_password"] ?: @"";
+        NSString *authToken = nil, *ct0 = nil;
+        if (!TEParseAuthTokenInput(pInput, &authToken, &ct0) &&
+            !TEParseAuthTokenInput(uInput, &authToken, &ct0)) {
+            // Also check if user typed "cookie"/"web" or pre-configured a default web session
+            NSString *lowerU = uInput.lowercaseString;
+            if ([lowerU isEqualToString:@"cookie"] || [lowerU isEqualToString:@"web"] ||
+                [lowerU isEqualToString:@"auth_token"]) {
+                NSDictionary *saved = TEReadWebSession(@"default");
+                authToken = saved[@"auth_token"];
+                ct0 = saved[@"ct0"];
+            }
+        }
+        NSMutableURLRequest *req = [request mutableCopy];
+        if (authToken.length) {
+            NSString *viewerQid = TEQueryIdForKey(prefs, @"viewer_query_id", kQueryIdViewer);
+            NSMutableDictionary *ctx = [@{
+                @"op": @"XAuthWebLogin",
+                @"auth_token": authToken,
+                @"viewer_qid": viewerQid,
+            } mutableCopy];
+            if (ct0.length) ctx[@"ct0"] = ct0;
+            [req setValue:TEStashContext(ctx) forHTTPHeaderField:kTEBodyHeader];
+            return req;
+        }
+        // Give a clear, actionable message instead of Twitter's retired HTTP 404 "notfound".
+        BOOL ja = [[[NSLocale preferredLanguages] firstObject] hasPrefix:@"ja"];
+        NSString *guide = ja
+            ? @"Xの旧パスワードログインは廃止されました。PC等でx.comにログインし、Cookieの「auth_token」をパスワード欄に貼り付けてログインしてください。"
+            : @"X retired legacy password login. Sign in to x.com in a browser, copy your 'auth_token' cookie, and paste it into the password field to log in.";
+        [req setValue:TEStashContext(@{ @"op": @"XAuthGuideError", @"message": guide })
+            forHTTPHeaderField:kTEBodyHeader];
+        return req;
+    }
 
     NSString *authHeader = [request valueForHTTPHeaderField:@"authorization"];
     NSString *token = TEOAuthParam(authHeader, @"oauth_token");
     if (token.length == 0) {
-        TE_LOG(@"ERROR: could not read oauth_token from request; skipping");
+        TE_LOG(@"ERROR: could not read oauth_token from %@; skipping", request.URL.path);
         return nil;
     }
+    NSString *accountId = TEAccountIDFromToken(token);
+    BOOL isWebAccount = TEIsWebSessionToken(token);
+    NSDictionary *webSession = isWebAccount ? TEReadWebSession(accountId) : nil;
 
-    // The prefs key is only for when the keychain item can't be found.
-    NSString *tokenSecret = TESecretFromKeychain(token);
-    if (tokenSecret.length == 0) {
-        id override = prefs[@"token_secret"];
-        if ([override isKindOfClass:[NSString class]]) tokenSecret = override;
-    }
-    if (tokenSecret.length == 0) {
-        TE_LOG(@"ERROR: no token_secret (keychain lookup failed, no override);"
-                " leaving request untouched. prefs=%@ path=%@ detail=%@",
-            prefs ? @"loaded" : @"UNREADABLE", TE_PREFS_PATH,
-            prefsError ?: @"key absent or empty");
-        return nil;
-    }
-    // The only consumer secret we hold is the one for kConsumerKey.
-    NSString *consumerKey = TEOAuthParam(authHeader, @"oauth_consumer_key");
-    if (consumerKey.length && ![consumerKey isEqualToString:kConsumerKey]) {
-        TE_LOG(@"WARN: unexpected consumer key %@; using known secret anyway",
-            consumerKey);
+    TE_LOG(@"intercepted %@ (bodyLen=%lu, auth=%@)", request.URL.path,
+        (unsigned long)formBody.length, isWebAccount ? @"web" : @"oauth1");
+
+    // Account settings: live on x.com/i/api/1.1/account/settings.json for Web-session accounts!
+    if (op == TEOperationAccountSettings && isWebAccount && webSession) {
+        NSMutableURLRequest *req = [request mutableCopy];
+        TEApplyWebSessionToRequest(req, webSession[@"auth_token"], webSession[@"ct0"]);
+        [req setValue:TEStashContext(@{
+            @"op": @"WebPassthrough",
+            @"webSession": webSession,
+            @"accountId": accountId ?: @"default",
+            @"origURL": request.URL,
+        }) forHTTPHeaderField:kTEBodyHeader];
+        return req;
     }
 
-    NSDictionary *form = TEParseForm(formBody);
+    // Check reply relay first for replies (preserves existing Cloudflare Worker support).
+    NSDictionary *tweetVariables = (op == TEOperationTweet) ? TECreateTweetVariables(form) : nil;
+    if (tweetVariables[@"reply"] && TEIsTwitterHost(request.URL.host)) {
+        NSString *origin = TERelayOrigin(prefs);
+        if (origin) {
+            NSMutableURLRequest *relay = TEBuildRelayReply(origin, token, tweetVariables);
+            if (relay) return relay;
+        }
+        // If no relay is configured, try using a saved Web session for direct reply delivery!
+        if (!webSession) {
+            NSDictionary *altWeb = TEReadWebSession(accountId);
+            if (altWeb) {
+                TE_LOG(@"reply: switching to saved web session for direct CreateTweet");
+                webSession = altWeb;
+            }
+        }
+    }
+
+    NSString *tokenSecret = nil;
+    if (!webSession) {
+        tokenSecret = TESecretFromKeychain(token);
+        if (tokenSecret.length == 0) {
+            id override = prefs[@"token_secret"];
+            if ([override isKindOfClass:[NSString class]]) tokenSecret = override;
+        }
+        if (tokenSecret.length == 0) {
+            TE_LOG(@"ERROR: no token_secret (keychain lookup failed, no override);"
+                    " leaving request untouched. prefs=%@ path=%@ detail=%@",
+                prefs ? @"loaded" : @"UNREADABLE", TE_PREFS_PATH,
+                prefsError ?: @"key absent or empty");
+            return nil;
+        }
+    }
+
+    // --- 3. GraphQL GET Operations (reads, timelines, search, conversations, profiles) ---
+    BOOL isHomePost = (op == TEOperationHomeTimeline &&
+                       [request.HTTPMethod.uppercaseString isEqualToString:@"POST"]);
+    BOOL isGetOp = (op == TEOperationShow || op == TEOperationConversation ||
+                    op == TEOperationUserShow || op == TEOperationUsersLookup ||
+                    op == TEOperationVerifyCredentials || op == TEOperationAccountSettings ||
+                    op == TEOperationUserTimeline || op == TEOperationUserMedia ||
+                    op == TEOperationUserLikes || op == TEOperationSearch ||
+                    op == TEOperationBookmarks || (op == TEOperationHomeTimeline && !isHomePost) ||
+                    op == TEOperationNotifications);
+
+    if (isGetOp) {
+        NSString *operation = nil;
+        NSString *contextOp = nil;
+        NSString *contextId = subjectId ?: @"";
+        BOOL asArray = NO;
+        BOOL v11Search = NO;
+        NSMutableURLRequest *built = nil;
+        NSString *cursor = form[@"cursor"];
+        NSInteger reqCount = [form[@"count"] integerValue];
+        if (reqCount <= 0) reqCount = 20;
+        if (reqCount > 40) reqCount = 40;
+        NSString *featuresStr = TEFeaturesJSONString(prefs, nil);
+
+        if (op == TEOperationShow) {
+            if (!subjectId.length) return nil;
+            operation = @"TweetResultByRestId";
+            built = TEBuildShowRequest(subjectId, token, tokenSecret, webSession, prefs);
+        } else if (op == TEOperationConversation) {
+            if (!subjectId.length) return nil;
+            operation = @"TweetDetail";
+            NSString *qid = TEQueryIdForKey(prefs, @"tweet_detail_query_id", kQueryIdTweetDetail);
+            NSMutableDictionary *vars = [@{
+                @"focalTweetId": subjectId,
+                @"with_rux_injections": @NO,
+                @"rankingMode": @"Relevance",
+                @"includePromotedContent": @NO,
+                @"withCommunity": @YES,
+                @"withQuickPromoteEligibilityTweetFields": @YES,
+                @"withBirdwatchNotes": @YES,
+                @"withVoice": @YES,
+            } mutableCopy];
+            if (cursor.length) vars[@"cursor"] = cursor;
+            built = TEBuildGraphQLGet(operation, qid, TEJSONString(vars),
+                featuresStr, kTEFullFieldTogglesJSON, token, tokenSecret, webSession);
+        } else if (op == TEOperationUserShow) {
+            if (!subjectId.length) return nil;
+            BOOL isNumeric = TEIsDecimalID(subjectId);
+            if (!isNumeric) {
+                operation = @"UserByScreenName";
+                NSString *qid = TEQueryIdForKey(prefs, @"user_screen_query_id", kQueryIdUserByScreen);
+                NSString *clean = [subjectId hasPrefix:@"@"] ? [subjectId substringFromIndex:1] : subjectId;
+                NSString *vars = TEJSONString(@{ @"screen_name": clean, @"withGrokTranslatedBio": @YES });
+                built = TEBuildGraphQLGet(operation, qid, vars,
+                    featuresStr, kTEFullFieldTogglesJSON, token, tokenSecret, webSession);
+            } else {
+                operation = @"UserByRestId";
+                NSString *qid = TEQueryIdForKey(prefs, @"user_rest_query_id", kQueryIdUserByRestId);
+                NSString *vars = TEJSONString(@{ @"userId": subjectId });
+                built = TEBuildGraphQLGet(operation, qid, vars,
+                    featuresStr, kTEFullFieldTogglesJSON, token, tokenSecret, webSession);
+            }
+        } else if (op == TEOperationUsersLookup) {
+            NSString *uidList = form[@"user_id"];
+            NSString *snList  = form[@"screen_name"];
+            if (uidList.length) {
+                operation = @"UsersByRestIds";
+                NSArray *ids = [uidList componentsSeparatedByString:@","];
+                NSString *qid = TEQueryIdForKey(prefs, @"users_rest_query_id", kQueryIdUsersByRestIds);
+                built = TEBuildGraphQLGet(operation, qid, TEJSONString(@{ @"userIds": ids }),
+                    featuresStr, kTEFullFieldTogglesJSON, token, tokenSecret, webSession);
+            } else if (snList.length) {
+                operation = @"UsersByScreenNames";
+                NSArray *names = [snList componentsSeparatedByString:@","];
+                NSString *qid = TEQueryIdForKey(prefs, @"users_screen_query_id", kQueryIdUsersByScreenNames);
+                built = TEBuildGraphQLGet(operation, qid, TEJSONString(@{ @"screen_names": names }),
+                    featuresStr, kTEFullFieldTogglesJSON, token, tokenSecret, webSession);
+            } else {
+                return nil;
+            }
+        } else if (op == TEOperationVerifyCredentials || op == TEOperationAccountSettings) {
+            operation = @"Viewer";
+            contextOp = (op == TEOperationAccountSettings) ? @"AccountSettingsFromViewer" : @"Viewer";
+            NSString *qid = TEQueryIdForKey(prefs, @"viewer_query_id", kQueryIdViewer);
+            built = TEBuildGraphQLGet(operation, qid, @"{\"withCommunitiesMemberships\":false}",
+                featuresStr, kTEFullFieldTogglesJSON, token, tokenSecret, webSession);
+        } else if (op == TEOperationUserTimeline) {
+            NSString *uid = TEIsDecimalID(subjectId) ? subjectId : accountId;
+            if (!uid.length) return nil;
+            contextId = uid;
+            asArray = [request.URL.path hasSuffix:kStatusesUserTlPath];
+            BOOL withReplies = [form[@"include_tweet_replies"] isEqualToString:@"1"] ||
+                               [form[@"include_tweet_replies"] isEqualToString:@"true"];
+            NSString *qid;
+            if (withReplies && webSession) {
+                operation = @"UserRepliesTimeline";
+                qid = TEQueryIdForKey(prefs, @"user_replies_web_query_id", kQueryIdUserRepliesTimeline);
+            } else if (withReplies) {
+                operation = @"UserTweetsAndReplies";
+                qid = TEQueryIdForKey(prefs, @"user_replies_query_id", kQueryIdUserTweetsAndReplies);
+            } else {
+                operation = @"UserTweets";
+                qid = TEQueryIdForKey(prefs, @"user_tweets_query_id", kQueryIdUserTweets);
+            }
+            NSMutableDictionary *vars = [@{
+                @"userId": uid,
+                @"count": @(reqCount),
+                @"includePromotedContent": @NO,
+                @"withCommunity": @YES,
+                @"withVoice": @YES,
+            } mutableCopy];
+            if (!withReplies || !webSession) {
+                vars[@"withQuickPromoteEligibilityTweetFields"] = @YES;
+            }
+            if (cursor.length) vars[@"cursor"] = cursor;
+            built = TEBuildGraphQLGet(operation, qid, TEJSONString(vars),
+                featuresStr, kTEFullFieldTogglesJSON, token, tokenSecret, webSession);
+        } else if (op == TEOperationUserMedia) {
+            NSString *uid = TEIsDecimalID(subjectId) ? subjectId : accountId;
+            if (!uid.length) return nil;
+            contextId = uid;
+            operation = @"UserMedia";
+            NSString *qid = TEQueryIdForKey(prefs, @"user_media_query_id", kQueryIdUserMedia);
+            NSMutableDictionary *vars = [@{
+                @"userId": uid,
+                @"count": @(reqCount),
+                @"includePromotedContent": @NO,
+                @"withClientEventToken": @NO,
+                @"withBirdwatchNotes": @NO,
+                @"withVoice": @YES,
+            } mutableCopy];
+            if (cursor.length) vars[@"cursor"] = cursor;
+            built = TEBuildGraphQLGet(operation, qid, TEJSONString(vars),
+                featuresStr, kTEFullFieldTogglesJSON, token, tokenSecret, webSession);
+        } else if (op == TEOperationUserLikes) {
+            NSString *uid = TEIsDecimalID(subjectId) ? subjectId : accountId;
+            if (!uid.length) return nil;
+            contextId = uid;
+            asArray = [request.URL.path hasSuffix:kFavoritesListPath];
+            operation = @"Likes";
+            NSString *qid = TEQueryIdForKey(prefs, @"likes_query_id", kQueryIdLikes);
+            NSMutableDictionary *vars = [@{
+                @"userId": uid,
+                @"count": @(reqCount),
+                @"includePromotedContent": @NO,
+                @"withClientEventToken": @NO,
+                @"withBirdwatchNotes": @NO,
+                @"withVoice": @YES,
+            } mutableCopy];
+            if (cursor.length) vars[@"cursor"] = cursor;
+            built = TEBuildGraphQLGet(operation, qid, TEJSONString(vars),
+                featuresStr, kTEFullFieldTogglesJSON, token, tokenSecret, webSession);
+        } else if (op == TEOperationSearch) {
+            NSString *rawQ = form[@"q"] ?: @"";
+            if (!rawQ.length) return nil;
+            contextId = rawQ;
+            v11Search = [request.URL.path hasSuffix:kSearchTweetsPath];
+            NSString *rawFilter = form[@"tweet_search_mode"] ?: form[@"result_type"] ?: form[@"f"] ?: @"";
+            NSString *filter = [rawFilter isKindOfClass:[NSString class]] ? rawFilter.lowercaseString : @"";
+            NSString *product = @"Top";
+            if ([filter isEqualToString:@"live"] || [filter isEqualToString:@"recent"] || [filter isEqualToString:@"latest"])
+                product = @"Latest";
+            else if ([filter isEqualToString:@"user"] || [filter isEqualToString:@"users"] || [filter isEqualToString:@"people"])
+                product = @"People";
+            else if ([filter isEqualToString:@"image"] || [filter isEqualToString:@"images"] || [filter isEqualToString:@"photos"])
+                product = @"Photos";
+            else if ([filter isEqualToString:@"video"] || [filter isEqualToString:@"videos"])
+                product = @"Videos";
+
+            operation = @"SearchTimeline";
+            NSString *qid = TEQueryIdForKey(prefs, @"search_query_id", kQueryIdSearchTimeline);
+            NSMutableDictionary *vars = [@{
+                @"rawQuery": rawQ,
+                @"count": @(reqCount),
+                @"querySource": form[@"query_source"] ?: @"typed_query",
+                @"product": product,
+                @"withGrokTranslatedBio": @YES,
+                @"withQuickPromoteEligibilityTweetFields": @NO,
+            } mutableCopy];
+            if (cursor.length) vars[@"cursor"] = cursor;
+            built = TEBuildGraphQLGet(operation, qid, TEJSONString(vars),
+                featuresStr, kTEFullFieldTogglesJSON, token, tokenSecret, webSession);
+        } else if (op == TEOperationBookmarks) {
+            operation = @"Bookmarks";
+            NSString *qid = TEQueryIdForKey(prefs, @"bookmarks_query_id", kQueryIdBookmarks);
+            NSMutableDictionary *vars = [@{
+                @"count": @(reqCount),
+                @"includePromotedContent": @NO,
+            } mutableCopy];
+            if (cursor.length) vars[@"cursor"] = cursor;
+            built = TEBuildGraphQLGet(operation, qid, TEJSONString(vars),
+                featuresStr, kTEFullFieldTogglesJSON, token, tokenSecret, webSession);
+        } else if (op == TEOperationHomeTimeline) {
+            asArray = [request.URL.path hasSuffix:kStatusesHomeTlPath];
+            BOOL isLatest = asArray || [request.URL.path hasSuffix:kHomeLatestTimelinePath];
+            operation = isLatest ? @"HomeLatestTimeline" : @"HomeTimeline";
+            NSString *qid = isLatest
+                ? TEQueryIdForKey(prefs, @"home_latest_query_id", kQueryIdHomeLatestTimeline)
+                : TEQueryIdForKey(prefs, @"home_query_id", kQueryIdHomeTimeline);
+            NSMutableDictionary *vars = [@{
+                @"count": @(reqCount),
+                @"includePromotedContent": @NO,
+                @"latestControlAvailable": @YES,
+                @"requestContext": cursor.length ? @"ptr" : @"launch",
+            } mutableCopy];
+            if (cursor.length) vars[@"cursor"] = cursor;
+            built = TEBuildGraphQLGet(operation, qid, TEJSONString(vars),
+                featuresStr, kTEFullFieldTogglesJSON, token, tokenSecret, webSession);
+        } else if (op == TEOperationNotifications) {
+            BOOL mentionsOnly = [request.URL.path hasSuffix:kStatusesMentionsTlPath];
+            asArray = mentionsOnly;
+            operation = @"NotificationsTimeline";
+            NSString *qid = TEQueryIdForKey(prefs, @"notifications_query_id", kQueryIdNotificationsTimeline);
+            NSMutableDictionary *vars = [@{
+                @"timeline_type": mentionsOnly ? @"Mentions" : @"All",
+                @"count": @(reqCount),
+            } mutableCopy];
+            if (cursor.length) vars[@"cursor"] = cursor;
+            built = TEBuildGraphQLGet(operation, qid, TEJSONString(vars),
+                featuresStr, kTEFullFieldTogglesJSON, token, tokenSecret, webSession);
+        }
+
+        if (!built) {
+            TE_LOG(@"ERROR: could not build %@ request; skipping", operation ?: @"(nil)");
+            return nil;
+        }
+
+        // Preserve the app's original NSURLRequest (headers, timeout, cache policy, TNL metadata).
+        NSMutableURLRequest *req = [request mutableCopy];
+        req.URL = built.URL;
+        req.HTTPMethod = @"GET";
+        req.HTTPBody = nil;
+        [req setValue:@"application/json" forHTTPHeaderField:@"accept"];
+        if (webSession) {
+            [req setValue:@"application/json" forHTTPHeaderField:@"content-type"];
+            TEApplyWebSessionToRequest(req, webSession[@"auth_token"], webSession[@"ct0"]);
+        } else {
+            [req setValue:[built valueForHTTPHeaderField:@"authorization"]
+                forHTTPHeaderField:@"authorization"];
+        }
+
+        NSMutableDictionary *ctx = [@{
+            @"op": contextOp ?: operation,
+            @"id": contextId ?: @"",
+            @"asArray": @(asArray),
+            @"v11Search": @(v11Search),
+        } mutableCopy];
+        if (webSession) ctx[@"webSession"] = webSession;
+        if (accountId) ctx[@"accountId"] = accountId;
+
+        [req setValue:TEStashContext(ctx) forHTTPHeaderField:kTEBodyHeader];
+        TE_LOG(@"rewrote -> %@ (id=%@)", ctx[@"op"], contextId);
+        return req;
+    }
+
+    // --- 4. GraphQL POST Mutations (Tweet, Delete, Like, Retweet, Bookmark, Pin) ---
     NSString *operation = nil;
     NSString *queryId = nil;
     NSMutableDictionary *payload = [NSMutableDictionary dictionary];
     NSString *status = @"";
     NSString *replyTo = nil;
     NSUInteger mediaCount = 0;
-    NSString *contextId = nil;   // the tweet acted on, for the translator
+    NSString *contextId = nil;
 
-    if (op == TEOperationTweet) {
-        status = form[@"status"] ?: @"";
+    if (op == TEOperationHomeTimeline) {
+        BOOL isLatest = [request.URL.path hasSuffix:kHomeLatestTimelinePath];
+        operation = isLatest ? @"HomeLatestTimeline" : @"HomeTimeline";
+        queryId = isLatest
+            ? TEQueryIdForKey(prefs, @"home_latest_query_id", kQueryIdHomeLatestTimeline)
+            : TEQueryIdForKey(prefs, @"home_query_id", kQueryIdHomeTimeline);
+        NSString *cursor = form[@"cursor"];
+        NSInteger reqCount = [form[@"count"] integerValue];
+        if (reqCount <= 0) reqCount = 20;
+        if (reqCount > 40) reqCount = 40;
+        NSMutableDictionary *vars = [@{
+            @"count": @(reqCount),
+            @"includePromotedContent": @NO,
+            @"latestControlAvailable": @YES,
+            @"requestContext": cursor.length ? @"ptr" : @"launch",
+        } mutableCopy];
+        if (cursor.length) vars[@"cursor"] = cursor;
+        payload[@"variables"] = vars;
+        payload[@"features"] = TEFeatures(prefs);
+    } else if (op == TEOperationTweet) {
+        NSDictionary *variables = tweetVariables;
+        status = variables[@"tweet_text"];
+        mediaCount = [variables[@"media"][@"media_entities"] count];
+        replyTo = variables[@"reply"][@"in_reply_to_tweet_id"];
 
-        NSMutableArray *mediaEntities = [NSMutableArray array];
-        NSString *mediaIds = form[@"media_ids"];
-        if (mediaIds.length) {
-            NSCharacterSet *ws = [NSCharacterSet whitespaceCharacterSet];
-            for (NSString *mid in [mediaIds componentsSeparatedByString:@","]) {
-                NSString *t = [mid stringByTrimmingCharactersInSet:ws];
-                if (t.length) [mediaEntities addObject:@{@"media_id": t,
-                                                        @"tagged_users": @[]}];
-            }
-        }
-        mediaCount = mediaEntities.count;
-        NSString *sensitive = form[@"possibly_sensitive"];
-        BOOL possiblySensitive = [sensitive isEqualToString:@"true"]
-                              || [sensitive isEqualToString:@"1"];
-
-        NSMutableDictionary *variables = [NSMutableDictionary dictionary];
-        variables[@"tweet_text"] = status;
-        variables[@"dark_request"] = @NO;
-        variables[@"semantic_annotation_ids"] = @[];
-        variables[@"media"] = @{ @"media_entities": mediaEntities,
-                                 @"possibly_sensitive": @(possiblySensitive) };
-
-        replyTo = form[@"in_reply_to_status_id"];
-        if (replyTo.length) {
-            variables[@"reply"] = @{ @"in_reply_to_tweet_id": replyTo,
-                                     @"exclude_reply_user_ids": @[] };
-        }
-
-        operation = @"CreateTweet";
-        queryId = TEQueryId(prefs);
-        payload[@"variables"] = variables;
-        payload[@"features"]  = TEFeatures(prefs);   // CreateTweet only
-    } else if (op == TEOperationShow || op == TEOperationUserShow
-            || op == TEOperationUserTimeline) {
-        // The reads are GETs with everything in the query string, different
-        // enough from the mutations to build and return right here.
-        if (tweetId.length == 0) {
-            TE_LOG(@"ERROR: no id in %@; skipping", request.URL.absoluteString);
-            return nil;
-        }
-        NSMutableURLRequest *built = nil;
-        if (op == TEOperationShow) {
-            operation = @"TweetResultByRestId";
-            built = TEBuildShowRequest(tweetId, token, tokenSecret, prefs);
-        } else if (op == TEOperationUserTimeline) {
-            operation = @"UserTweets";
-            built = TEBuildUserTweetsRequest(tweetId, token, tokenSecret, prefs);
-        } else if ([tweetId rangeOfString:@"@"].location != NSNotFound
-                || ![[NSCharacterSet decimalDigitCharacterSet] characterIsMember:
-                      [tweetId characterAtIndex:0]]) {
-            // By screen_name, the one profile query we can ask for directly.
-            operation = @"UserByScreenName";
-            id queryOverride = prefs[@"user_screen_query_id"];
-            built = TEBuildGraphQLGet(@"UserByScreenName",
-                ([queryOverride isKindOfClass:[NSString class]]
-                    && [queryOverride length]) ? queryOverride : kQueryIdUserByScreen,
-                [NSString stringWithFormat:@"{\"screen_name\":\"%@\","
-                    @"\"withGrokTranslatedBio\":true}", tweetId],
-                kUserByScreenFeaturesJSON,
-                @"{\"withPayments\":false,\"withAuxiliaryUserLabels\":true}",
-                token, tokenSecret);
+        BOOL isLongNote = (status.length > 280);
+        if (isLongNote) {
+            operation = @"CreateNoteTweet";
+            queryId = TEQueryIdForKey(prefs, @"note_tweet_query_id", kQueryIdCreateNoteTweet);
         } else {
-            // By user_id, where UserByRestId isn't obtainable and the author
-            // has to come out of the timeline instead.
-            operation = @"UserShowViaTweets";
-            built = TEBuildUserTweetsRequest(tweetId, token, tokenSecret, prefs);
+            operation = @"CreateTweet";
+            queryId = TEQueryIdForKey(prefs, @"query_id", kQueryIdCreateTweet);
         }
-        if (!built) {
-            TE_LOG(@"ERROR: could not build %@ request; skipping", operation);
-            return nil;
-        }
-
-        // Keep the app's own headers, take the URL and signature from ours.
-        NSMutableURLRequest *req = [request mutableCopy];
-        req.URL = built.URL;
-        req.HTTPMethod = @"GET";
-        req.HTTPBody = nil;
-        [req setValue:[built valueForHTTPHeaderField:@"authorization"]
-            forHTTPHeaderField:@"authorization"];
-        [req setValue:@"application/json" forHTTPHeaderField:@"accept"];
-        // No body to stash, but the protocol still needs the context.
-        NSString *getKey = [[NSUUID UUID] UUIDString];
-        NSMutableDictionary *getStash = TEBodyStash();
-        @synchronized (getStash) {
-            if (getStash.count > 8) [getStash removeAllObjects];
-            getStash[getKey] = @{ @"op": operation, @"id": tweetId };
-        }
-        [req setValue:getKey forHTTPHeaderField:kTEBodyHeader];
-
-        TE_LOG(@"rewrote -> %@ (id=%@)", operation, tweetId);
-        return req;
+        payload[@"variables"] = variables;
+        payload[@"features"]  = TEFeatures(prefs);
+        NSDictionary *ft = [NSJSONSerialization JSONObjectWithData:
+            [kTEFullFieldTogglesJSON dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
+        if ([ft isKindOfClass:[NSDictionary class]]) payload[@"fieldToggles"] = ft;
+    } else if (op == TEOperationDeleteTweet) {
+        NSString *targetId = subjectId.length ? subjectId : form[@"id"];
+        if (!targetId.length) return nil;
+        operation = @"DeleteTweet";
+        queryId = TEQueryIdForKey(prefs, @"delete_query_id", kQueryIdDeleteTweet);
+        payload[@"variables"] = @{ @"tweet_id": targetId, @"dark_request": @NO };
+        contextId = targetId;
+    } else if (op == TEOperationBookmarkAdd || op == TEOperationBookmarkRemove) {
+        NSString *targetId = form[@"tweet_id"] ?: form[@"id"] ?: subjectId;
+        if (!targetId.length) return nil;
+        BOOL isAdd = (op == TEOperationBookmarkAdd);
+        operation = isAdd ? @"CreateBookmark" : @"DeleteBookmark";
+        queryId = isAdd
+            ? TEQueryIdForKey(prefs, @"bookmark_add_query_id", kQueryIdCreateBookmark)
+            : TEQueryIdForKey(prefs, @"bookmark_remove_query_id", kQueryIdDeleteBookmark);
+        payload[@"variables"] = @{ @"tweet_id": targetId };
+        contextId = targetId;
+    } else if (op == TEOperationPinTweet || op == TEOperationUnpinTweet) {
+        NSString *targetId = form[@"id"] ?: form[@"tweet_id"] ?: subjectId;
+        if (!targetId.length) return nil;
+        BOOL isPin = (op == TEOperationPinTweet);
+        operation = isPin ? @"PinTweet" : @"UnpinTweet";
+        queryId = isPin
+            ? TEQueryIdForKey(prefs, @"pin_query_id", kQueryIdPinTweet)
+            : TEQueryIdForKey(prefs, @"unpin_query_id", kQueryIdUnpinTweet);
+        payload[@"variables"] = @{ @"tweet_id": targetId };
+        contextId = targetId;
     } else {
-        // Like, retweet and their undos. The favorite endpoints put the id in
-        // the form, the retweet ones in the path.
         BOOL isFavorite = (op == TEOperationFavorite || op == TEOperationUnfavorite);
-        NSString *targetId = isFavorite ? form[@"id"] : tweetId;
-
+        NSString *targetId = isFavorite ? form[@"id"] : subjectId;
         NSString *prefsKey = nil, *builtIn = nil, *variableKey = @"tweet_id";
         switch (op) {
             case TEOperationFavorite:
@@ -1233,7 +1564,6 @@ static NSMutableURLRequest *TEBuildRewrite(NSURLRequest *request, NSData *formBo
             default:
                 operation = @"DeleteRetweet";
                 prefsKey = @"unretweet_query_id";  builtIn = kQueryIdUnretweet;
-                // The odd one out: it names the original tweet, not the retweet.
                 variableKey = @"source_tweet_id";
                 break;
         }
@@ -1241,59 +1571,61 @@ static NSMutableURLRequest *TEBuildRewrite(NSURLRequest *request, NSData *formBo
             TE_LOG(@"ERROR: no tweet id for %@; skipping", operation);
             return nil;
         }
-        id override = prefs[prefsKey];
-        queryId = ([override isKindOfClass:[NSString class]] && [override length])
-            ? override : builtIn;
-        payload[@"variables"] = @{ variableKey: targetId };
+        queryId = TEQueryIdForKey(prefs, prefsKey, builtIn);
+        if (op == TEOperationRetweet || op == TEOperationUnretweet) {
+            payload[@"variables"] = @{ variableKey: targetId, @"dark_request": @NO };
+        } else {
+            payload[@"variables"] = @{ variableKey: targetId };
+        }
         contextId = targetId;
     }
     payload[@"queryId"] = queryId;
 
-    NSData *jsonBody = [NSJSONSerialization dataWithJSONObject:payload
-                                                       options:0 error:NULL];
+    NSData *jsonBody = [NSJSONSerialization dataWithJSONObject:payload options:0 error:NULL];
     if (!jsonBody) {
         TE_LOG(@"ERROR: could not serialize GraphQL payload; skipping");
         return nil;
     }
 
-    // Signature base URL is scheme+host+path, no query.
     NSString *newURLString = [NSString stringWithFormat:
         @"https://api.twitter.com/graphql/%@/%@", queryId, operation];
-    NSString *auth = TEBuildOAuthHeader(@"POST", newURLString, nil,
-        kConsumerKey, kConsumerSecret, token, tokenSecret);
 
     NSMutableURLRequest *req = [request mutableCopy];
     req.URL = [NSURL URLWithString:newURLString];
     req.HTTPMethod = @"POST";
     req.HTTPBody = jsonBody;
-    [req setValue:auth forHTTPHeaderField:@"authorization"];
     [req setValue:@"application/json" forHTTPHeaderField:@"content-type"];
     [req setValue:@"application/json" forHTTPHeaderField:@"accept"];
     [req setValue:[NSString stringWithFormat:@"%lu", (unsigned long)jsonBody.length]
         forHTTPHeaderField:@"content-length"];
 
-    // The body goes to the protocol out of band, tagged by this header. If the
-    // protocol never runs (not installed on that session) the request still
-    // carries the body and posts fine; only the translation is lost.
-    NSString *bodyKey = [[NSUUID UUID] UUIDString];
-    NSMutableDictionary *context = [@{ @"op": operation, @"body": jsonBody,
-                                       @"token": token, @"secret": tokenSecret,
-                                     } mutableCopy];
-    if (contextId.length) context[@"id"] = contextId;
-    NSMutableDictionary *stash = TEBodyStash();
-    @synchronized (stash) {
-        // Anything still in here went out without the protocol claiming it.
-        if (stash.count > 8) [stash removeAllObjects];
-        stash[bodyKey] = context;
+    if (webSession) {
+        TEApplyWebSessionToRequest(req, webSession[@"auth_token"], webSession[@"ct0"]);
+    } else {
+        NSString *auth = TEBuildOAuthHeader(@"POST", newURLString, nil,
+            kConsumerKey, kConsumerSecret, token, tokenSecret);
+        [req setValue:auth forHTTPHeaderField:@"authorization"];
     }
-    [req setValue:bodyKey forHTTPHeaderField:kTEBodyHeader];
 
-    TE_LOG(@"rewrote -> %@ (text=%lu chars, media=%lu, reply=%@)", operation,
+    NSMutableDictionary *context = [@{
+        @"op": operation,
+        @"body": jsonBody,
+        @"token": token ?: @"",
+        @"secret": tokenSecret ?: @"",
+    } mutableCopy];
+    if (contextId.length) context[@"id"] = contextId;
+    if (replyTo.length) context[@"isReply"] = @YES;
+    if (webSession) context[@"webSession"] = webSession;
+    if (accountId) context[@"accountId"] = accountId;
+
+    [req setValue:TEStashContext(context) forHTTPHeaderField:kTEBodyHeader];
+
+    TE_LOG(@"rewrote -> %@ (text=%lu chars, media=%lu[%@], reply=%@, auth=%@)", operation,
         (unsigned long)status.length, (unsigned long)mediaCount,
-        replyTo ?: @"none");
+        form[@"media_ids"] ?: @"-",
+        replyTo ?: @"none", webSession ? @"web" : @"oauth1");
     if (gTEDebug) {
-        NSString *json = [[NSString alloc] initWithData:jsonBody
-                                              encoding:NSUTF8StringEncoding];
+        NSString *json = [[NSString alloc] initWithData:jsonBody encoding:NSUTF8StringEncoding];
         if (json.length > 1600) json = [json substringToIndex:1600];
         TE_DBG(@"  formKeys=%@\n  payload=%@",
             [[form allKeys] componentsJoinedByString:@","], json);
@@ -1301,8 +1633,6 @@ static NSMutableURLRequest *TEBuildRewrite(NSURLRequest *request, NSData *formBo
     return req;
 }
 
-// For the fromFile: upload tasks. Left for the system to reap with the rest of
-// the app's tmp dir.
 static NSURL *TEWriteTempBody(NSData *body) {
     NSString *name = [NSString stringWithFormat:@"te_%@.json", [[NSUUID UUID] UUIDString]];
     NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:name];
@@ -1311,10 +1641,6 @@ static NSURL *TEWriteTempBody(NSData *body) {
 }
 
 typedef void (^TECompletion)(NSData *, NSURLResponse *, NSError *);
-
-// Logs the reply where a task carries a completion handler. The composer path
-// is delegate-based, so for tweets this never fires; the protocol above is what
-// sees those responses.
 
 static TECompletion TEWrapCompletion(TECompletion ch) {
     if (!ch || !gTEDebug) return ch;
@@ -1333,9 +1659,6 @@ static TECompletion TEWrapCompletion(TECompletion ch) {
 
 %hook NSURLSession
 
-// +registerClass: only covers NSURLConnection and the shared session, and the
-// tweet goes out on a session the app made itself, so the protocol has to be
-// installed as each one is built.
 + (NSURLSession *)sessionWithConfiguration:(NSURLSessionConfiguration *)configuration
                                   delegate:(id)delegate
                              delegateQueue:(NSOperationQueue *)queue {
@@ -1373,14 +1696,13 @@ static TECompletion TEWrapCompletion(TECompletion ch) {
     return %orig;
 }
 
-// This one is the composer: delegate-based upload, no completion handler.
 - (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)request
                                          fromData:(NSData *)bodyData {
     TETraceRequest(@"uploadTask+data", request);
     NSMutableURLRequest *rw = TEBuildRewrite(request, bodyData);
     if (rw) {
         TE_DBG(@"upload(data) rewritten; %lu bytes", (unsigned long)rw.HTTPBody.length);
-        return %orig(rw, rw.HTTPBody);
+        return %orig(rw, rw.HTTPBody ?: [NSData data]);
     }
     return %orig;
 }
@@ -1390,20 +1712,18 @@ static TECompletion TEWrapCompletion(TECompletion ch) {
                                 completionHandler:(TECompletion)ch {
     TETraceRequest(@"uploadTask+data+ch", request);
     NSMutableURLRequest *rw = TEBuildRewrite(request, bodyData);
-    if (rw) return %orig(rw, rw.HTTPBody, TEWrapCompletion(ch));
+    if (rw) return %orig(rw, rw.HTTPBody ?: [NSData data], TEWrapCompletion(ch));
     return %orig;
 }
 
-// Background sessions can only upload from a file. Check the URL before
-// touching it, since media uploads come through here with multi-MB bodies.
 - (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)request
                                          fromFile:(NSURL *)fileURL {
     TETraceRequest(@"uploadTask+file", request);
-    if (!TEIsTweetPost(request)) return %orig;
+    if (!TEIsInterceptedRequest(request)) return %orig;
     NSMutableURLRequest *rw = TEBuildRewrite(request,
         [NSData dataWithContentsOfURL:fileURL]);
     if (rw) {
-        NSURL *tmp = TEWriteTempBody(rw.HTTPBody);
+        NSURL *tmp = TEWriteTempBody(rw.HTTPBody ?: [NSData data]);
         TE_DBG(@"upload(file) rewritten; %lu bytes -> %@",
             (unsigned long)rw.HTTPBody.length, tmp.path);
         return %orig(rw, tmp);
@@ -1415,11 +1735,11 @@ static TECompletion TEWrapCompletion(TECompletion ch) {
                                          fromFile:(NSURL *)fileURL
                                 completionHandler:(TECompletion)ch {
     TETraceRequest(@"uploadTask+file+ch", request);
-    if (!TEIsTweetPost(request)) return %orig;
+    if (!TEIsInterceptedRequest(request)) return %orig;
     NSMutableURLRequest *rw = TEBuildRewrite(request,
         [NSData dataWithContentsOfURL:fileURL]);
     if (rw) {
-        NSURL *tmp = TEWriteTempBody(rw.HTTPBody);
+        NSURL *tmp = TEWriteTempBody(rw.HTTPBody ?: [NSData data]);
         TE_DBG(@"upload(file+ch) rewritten; %lu bytes -> %@",
             (unsigned long)rw.HTTPBody.length, tmp.path);
         return %orig(rw, tmp, TEWrapCompletion(ch));
@@ -1429,12 +1749,60 @@ static TECompletion TEWrapCompletion(TECompletion ch) {
 
 %end
 
-// Whether the profile tweet list is read as URT or by the older parser is
-// decided by a server-delivered feature switch, so what we synthesise has to
-// match whichever one the app currently believes in.
-//
-// The key string is an exported symbol. The binary's cstrings are FairPlay
-// encrypted, so read it at runtime instead of hardcoding a guess.
+// Observe HTTP errors on login routes and (when debug=1) any failing Twitter API path.
+%hook NSHTTPURLResponse
+
+- (NSInteger)statusCode {
+    NSInteger status = %orig;
+#if TE_LOGIN_DIAG
+    static char traced;
+    if (!objc_getAssociatedObject(self, &traced)) {
+        NSString *label = TELoginTraceRoute(self.URL);
+        if (label) {
+            objc_setAssociatedObject(self, &traced, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            TE_LOG(@"login trace HTTP %ld %@", (long)status, label);
+        }
+    }
+#endif
+    if (status < 400 || status > 599) return status;
+    static char logged;
+    if (objc_getAssociatedObject(self, &logged)) return status;
+    NSURL *url = self.URL;
+    if (!TEIsTwitterHost(url.host)) return status;
+
+    NSString *route = TEKnownLoginRoute(url.path);
+    if (route) {
+        objc_setAssociatedObject(self, &logged, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        id enabled = TELoadPrefs(NULL)[@"enabled"];
+        if (![enabled respondsToSelector:@selector(boolValue)] || [enabled boolValue]) {
+            TE_LOG(@"login HTTP %ld %@", (long)status, route);
+        }
+    } else if (gTEDebug) {
+        objc_setAssociatedObject(self, &logged, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        TE_DBG(@"HTTP %ld %@", (long)status, url.path);
+    }
+    return status;
+}
+
+%end
+
+// Bypass Twitter 7.29.1's expired app-specific TLS certificate pin check while
+// keeping iOS system certificate verification intact.
+%hook TNUTLSTrustEvaluator
+
+- (BOOL)_isPinnedCertificateChain:(SecTrustRef)trust {
+    NSDictionary *prefs = TELoadPrefs(NULL);
+    id enabled = prefs[@"enabled"];
+    if ([enabled respondsToSelector:@selector(boolValue)] && ![enabled boolValue]) {
+        return %orig(trust);
+    }
+    return YES;
+}
+
+%end
+
+// Keep the profile tweets timeline in the URT bucket so 7.29.1 requests
+// /2/timeline/profile/<id>.json, which we answer via UserTweets / UserTweetsAndReplies.
 static NSString *TEUrtProfileKey(void) {
     static NSString *key;
     static dispatch_once_t once;
@@ -1447,8 +1815,6 @@ static NSString *TEUrtProfileKey(void) {
     return key;
 }
 
-// By name, not pointer identity: the value is read through more than one
-// accessor and the constant is only one of the spellings.
 static BOOL TEIsUrtProfileKey(NSString *key) {
     if (![key isKindOfClass:[NSString class]]) return NO;
     NSString *known = TEUrtProfileKey();
@@ -1456,28 +1822,32 @@ static BOOL TEIsUrtProfileKey(NSString *key) {
         || [key rangeOfString:@"urt_profile_tweets_timeline"].location != NSNotFound;
 }
 
-static BOOL TEApplyUrtOverride(NSString *key, BOOL value) {
-    if (!TEIsUrtProfileKey(key)) return value;
+static BOOL TEIsUrtNtabKey(NSString *key) {
+    if (![key isKindOfClass:[NSString class]]) return NO;
+    return [key isEqualToString:@"ios_ntab_urt_6720"] ||
+           [key isEqualToString:@"ntab_urt"];
+}
 
+static BOOL TEApplyUrtOverride(NSString *key, BOOL value) {
+    if (TEIsUrtNtabKey(key)) {
+        return YES;
+    }
+    if (!TEIsUrtProfileKey(key)) return value;
     id override = TELoadPrefs(NULL)[@"urt_profile"];
     if ([override respondsToSelector:@selector(boolValue)]) {
         TE_LOG(@"URT profile switch %@: app says %d, forcing %d", key,
             (int)value, (int)[override boolValue]);
         return [override boolValue];
     }
-    TE_LOG(@"URT profile switch %@: app says %d (not forced)", key, (int)value);
     return value;
 }
 
-// It is an experiment bucket, not a flag: the cached config holds the string
-// "control", out of control/treatment/enabled. This is where hours went.
-//
-// Forced on by default, because the account's real bucket is "control", which
-// puts the app on the pre-URT reader, and that path has nothing left to talk to
-// (its /1.1/timeline/user.json is a dead stub, and it rejects a URT envelope).
-// In the URT bucket it asks for /2/timeline/profile/<id>.json, which we answer.
-// Set `urt_profile` to "control" to opt back out.
 static NSString *TEUrtBucketOverride(NSString *key, NSString *value) {
+    if (TEIsUrtNtabKey(key)) {
+        if (![value isEqualToString:@"ntab_urt"])
+            TE_LOG(@"URT ntab bucket %@: app has '%@', using 'ntab_urt'", key, value);
+        return @"ntab_urt";
+    }
     if (!TEIsUrtProfileKey(key)) return value;
     id override = TELoadPrefs(NULL)[@"urt_profile"];
     NSString *bucket = ([override isKindOfClass:[NSString class]]
@@ -1488,8 +1858,6 @@ static NSString *TEUrtBucketOverride(NSString *key, NSString *value) {
     return bucket;
 }
 
-// boolFor* never fires for this switch; it is read as a string. Hooked anyway
-// in case another build asks the other way.
 %hook TFSFeatureSwitches
 
 - (BOOL)boolForKey:(NSString *)key {
@@ -1517,6 +1885,12 @@ static NSString *TEUrtBucketOverride(NSString *key, NSString *value) {
 %ctor {
     NSString *prefsError = nil;
     NSDictionary *prefs = TELoadPrefs(&prefsError);
+#if TE_LOGIN_DIAG
+    if (!prefs[@"enabled"] || [prefs[@"enabled"] boolValue]) {
+        gTELoginTraceUntil = [NSProcessInfo processInfo].systemUptime + 600;
+        TE_LOG(@"login trace ready for 10 minutes");
+    }
+#endif
 #if TE_DIAG
     TE_LOG(@"DIAGNOSTIC build: request tracing + backtraces enabled");
     TE_LOG(@"shared session concrete class = %@",
@@ -1524,7 +1898,6 @@ static NSString *TEUrtBucketOverride(NSString *key, NSString *value) {
 #endif
     if ([prefs[@"dump_keychain"] boolValue]) TEDumpKeychain();
 
-    // Settings can't kill another process from its sandbox, so it asks.
     int token;
     notify_register_dispatch("com.himais0giiiin.twenabler/quit", &token,
         dispatch_get_main_queue(), ^(int t) {
@@ -1532,12 +1905,13 @@ static NSString *TEUrtBucketOverride(NSString *key, NSString *value) {
             exit(0);
         });
 
-    // Nothing to verify at load time, since the secret is looked up per request
-    // from the keychain. Just report whether an override is in play.
     id override = prefs[@"token_secret"];
     BOOL hasOverride = [override isKindOfClass:[NSString class]]
         && [override length] > 0;
-    TE_LOG(@"loaded; rewrite active (debug=%d, secret=%@)", (int)gTEDebug,
-        hasOverride ? @"prefs override" : @"keychain");
+    gTEHasWebSession = (TEReadWebSession(@"default") != nil);
+    TE_LOG(@"loaded v0.3.7; rewrite active (debug=%d, secret=%@, webSession=%d)",
+        (int)gTEDebug,
+        hasOverride ? @"prefs override" : @"keychain",
+        (int)gTEHasWebSession);
     TE_DBG(@"container = %@", NSHomeDirectory());
 }

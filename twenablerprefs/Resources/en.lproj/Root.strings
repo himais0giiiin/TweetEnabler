@@ -1,8 +1,9 @@
 /* Base language. Devices set to Japanese fall back to ja.lproj. */
 
-"INTRO_FOOTER" = "Re-routes the retired v1.1 API calls to the current GraphQL API so 7.29.1 can post again. No setup is needed; credentials are read from Twitter's own keychain.";
+"INTRO_FOOTER" = "Re-routes retired v1.1/v2 API calls to GraphQL and bypasses TLS pinning. To log in to a new account, paste your x.com auth_token cookie into the password field on Twitter's login screen. Use trusted networks only.";
 
 "ENABLED" = "Enabled";
+"REPLY_RELAY" = "Reply relay URL";
 
 "GRAPHQL_GROUP" = "GraphQL";
 "GRAPHQL_FOOTER" = "Only needed when Twitter changes its API and an action starts failing. Capture the request on x.com in a desktop browser and paste the new queryId here. Leave a field empty to use the built-in value.";
@@ -13,7 +14,11 @@
 "RETWEET" = "Retweet";
 "UNRETWEET" = "Undo retweet";
 "TWEET_DETAIL" = "Tweet detail";
+"CONVERSATION" = "Conversation";
+"SEARCH" = "Search";
+"DELETE_TWEET" = "Delete tweet";
 "PROFILE_TWEETS" = "Profile tweets";
+"BOOKMARKS" = "Bookmarks";
 "FEATURES" = "features";
 
 "DEBUG_GROUP" = "Debugging";

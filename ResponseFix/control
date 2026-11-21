@@ -1,0 +1,9 @@
+Package: org.tweetenabler.responsefix
+Name: TweetEnabler Response Fix
+Version: 1.0.0
+Architecture: iphoneos-arm
+Description: Correct error and profile responses in TweetEnabler 0.2.2.
+Maintainer: TweetEnabler contributors
+Author: TweetEnabler contributors
+Section: Tweaks
+Depends: mobilesubstrate, com.himais0giiiin.twenabler (= 0.2.2)

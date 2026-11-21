@@ -1,12 +1,14 @@
 Package: com.himais0giiiin.twenabler
 Name: TweetEnabler
-Version: 0.2.1
+Version: 0.3.7
 Architecture: iphoneos-arm
-Description: Restores tweeting, likes and retweets in Twitter for iPhone 7.29.1
+Description: Restores login, tweeting, replies, quotes, likes, retweets, conversations, search, profiles, bookmarks and more in Twitter for iPhone 7.29.1
 Maintainer: himais0giiiin
 Author: himais0giiiin
 Section: Tweaks
-Depends: mobilesubstrate, preferenceloader
+Depends: mobilesubstrate
+Conflicts: org.tweetenabler.responsefix
+Replaces: org.tweetenabler.responsefix
 Tag: purpose::extension, compatible::ios9
 Homepage: https://github.com/himais0giiiin/TweetEnabler
 Depiction: https://cydia.himais0giiiin.com/depictions/com.himais0giiiin.twenabler.html
