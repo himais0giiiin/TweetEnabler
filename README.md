@@ -6,6 +6,8 @@ TweetEnabler はアプリの通信を横取りし、現行のGraphQL APIや生�
 
 [English](README.en.md)
 
+> **注意:** 本リポジトリのコードおよびドキュメントの作成には AI を使用しています。
+
 ## 保証動作環境
 
 - 脱獄済み iOS 9（armv7 / arm64。iPod touch 5G / iOS 9.3.5 で確認）
@@ -52,13 +54,29 @@ X 側の仕様やボット対策により、通らない操作があります。
 
 リプライ（返信）の送信は、自動アクセス判定で X に止められます。
 
+## ビルド方法
+
+Theos と iOS 9 ターゲット対応の SDK（`iPhoneOS10.3.sdk` など、`TARGET := iphone:clang:10.3:9.0`）が必要です。標準で `armv7` / `arm64` のユニバーサルバイナリを生成し、`packages/` 配下に `.deb` パッケージ（`TweetEnabler.dylib` と `TweetEnabler.plist`）を出力します。
+
+```bash
+export THEOS=~/theos
+make clean package FINALPACKAGE=1
+```
+
+Windows の WSL（Ubuntu 等）でビルドする場合、`/mnt/c` 配下ではパーミッションが `0777` になり `dpkg-deb` がエラーになります。一度 Linux 側のディレクトリにコピーしてパーミッションを修正してからビルドしてください。
+
+```bash
+cp -r TweetEnabler ~/te-build
+chmod -R u+rwX,go+rX,go-w ~/te-build
+cd ~/te-build
+THEOS=~/theos FINALPACKAGE=1 make clean package
+```
+
+ファイル構成や内部構造、エンドポイント対応表は [BUILDING.md](BUILDING.md) を参照してください。
+
 ## うまく動かない場合
 
 XがGraphQL APIのqueryIdやfeaturesを予告なく変えることがあります。突然特定の操作だけ動かなくなった場合は、Issueで報告してください。
-
-## 補足
-
-ビルド方法と内部構造は [BUILDING.md](BUILDING.md) に書いています。
 
 ## 免責
 

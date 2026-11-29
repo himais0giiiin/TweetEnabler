@@ -6,6 +6,8 @@ TweetEnabler intercepts the app's network requests and routes them to the curren
 
 [日本語](README.md)
 
+> **Note:** AI was used in developing the code and documentation in this repository.
+
 ## Supported Environment
 
 - Jailbroken iOS 9 (armv7 / arm64; tested on an iPod touch 5G on iOS 9.3.5)
@@ -49,13 +51,29 @@ Search (`SearchTimeline`) is also mostly rejected with HTTP 404 by X. When that 
 
 Sending replies is blocked by X's automated-request checks.
 
+## Building
+
+Requires Theos and an SDK targeting iOS 9.0 (such as `iPhoneOS10.3.sdk`, configured as `TARGET := iphone:clang:10.3:9.0`). By default, the Makefile builds a universal binary (`armv7` / `arm64`) and outputs the `.deb` package (containing `TweetEnabler.dylib` and `TweetEnabler.plist`) into `packages/`.
+
+```bash
+export THEOS=~/theos
+make clean package FINALPACKAGE=1
+```
+
+When building under Windows WSL (e.g., Ubuntu), `/mnt/c` permissions default to `0777`, which causes `dpkg-deb` to fail. Copy the source directory to the Linux filesystem and fix permissions before building:
+
+```bash
+cp -r TweetEnabler ~/te-build
+chmod -R u+rwX,go+rX,go-w ~/te-build
+cd ~/te-build
+THEOS=~/theos FINALPACKAGE=1 make clean package
+```
+
+For file structure, internal architecture, and endpoint mappings, see [BUILDING.md](BUILDING.md).
+
 ## Troubleshooting
 
 X rotates GraphQL `queryId` values and `features` flags without notice. If a specific action suddenly stops working, please open an issue.
-
-## Notes
-
-Build steps and internals are in [BUILDING.md](BUILDING.md).
 
 ## Disclaimer
 
