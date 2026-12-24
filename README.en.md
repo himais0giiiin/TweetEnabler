@@ -81,4 +81,10 @@ This software is unofficial and not affiliated with X Corp. It modifies app netw
 
 ## License
 
-MIT
+Copyright (c) 2026 himais0giiiin
+
+Effective December 24, 2026 (JST), TweetEnabler has changed its license from MIT to the [GNU General Public License v3.0 (GPLv3)](LICENSE).
+
+GPLv3 applies to the use, modification, and redistribution of the version containing this license change and subsequent GPLv3 versions. Commits and releases previously published under MIT remain available under the MIT license, including when used on or after December 24, 2026.
+
+The previous MIT license and copyright notice are preserved in [licenses/MIT-previous.txt](licenses/MIT-previous.txt). Third-party code and assets with separate licenses remain subject to their respective terms.

@@ -84,4 +84,10 @@ XがGraphQL APIのqueryIdやfeaturesを予告なく変えることがありま�
 
 ## ライセンス
 
-MIT
+Copyright (c) 2026 himais0giiiin
+
+2026年12月24日（日本時間）より、TweetEnabler のライセンスを MIT から [GNU General Public License v3.0（GPLv3）](LICENSE) に変更しました。
+
+この変更を含む版および以降の GPLv3 版の利用・改変・再配布には GPLv3 が適用されます。変更前に MIT ライセンスで公開されたコミットやリリースは、2026年12月24日以降に利用する場合も引き続き MIT ライセンスで利用できます。
+
+従来の MIT ライセンスおよび著作権表示は [licenses/MIT-previous.txt](licenses/MIT-previous.txt) に保存しています。第三者のコードや素材に個別のライセンスがある場合は、その条件も引き続き適用されます。
