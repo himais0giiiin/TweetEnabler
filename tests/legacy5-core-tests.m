@@ -9,9 +9,11 @@ static void Log(NSString *message) {
 #import "../Legacy5/Core/TimelineResponse.h"
 #import "../Legacy5/Core/LegacyPlan.h"
 #import "../Legacy5/Core/LegacyResponse.h"
+#import <objc/message.h>
 #include <stdio.h>
 #include <stdlib.h>
 void TE5InstallFoundationShims(void);
+void TE5InstallSubscripting(SEL arrayGet, SEL arraySet, SEL dictionaryGet, SEL dictionarySet);
 static unsigned checks, failures;
 static void checkLine(BOOL condition, int line) {
     checks++;
@@ -678,6 +680,40 @@ int main() {
             @{@"auth_token" : valid,
               @"ct0" : @1},
             NO));
+        // iOS 5 has no subscripting methods. Install the replacements under other
+        // names and call them on the concrete Foundation classes.
+        SEL arrayGet = NSSelectorFromString(@"te5TestArrayGet:"),
+            arraySet = NSSelectorFromString(@"te5TestArraySet:index:"),
+            dictionaryGet = NSSelectorFromString(@"te5TestDictionaryGet:"),
+            dictionarySet = NSSelectorFromString(@"te5TestDictionarySet:key:");
+        TE5InstallSubscripting(arrayGet, arraySet, dictionaryGet, dictionarySet);
+        id (*getAt)(id, SEL, NSUInteger) = (void *)objc_msgSend;
+        void (*setAt)(id, SEL, id, NSUInteger) = (void *)objc_msgSend;
+        id (*getKey)(id, SEL, id) = (void *)objc_msgSend;
+        void (*setKey)(id, SEL, id, id) = (void *)objc_msgSend;
+        NSMutableArray *array = [NSMutableArray arrayWithObjects:@"a", @"b", nil];
+        check([getAt([NSArray arrayWithObjects:@"x", @"y", nil], arrayGet, 1) isEqual:@"y"]);
+        check([getAt(array, arrayGet, 0) isEqual:@"a"]);
+        setAt(array, arraySet, @"c", 1);
+        setAt(array, arraySet, @"d", 2);
+        check([[array componentsJoinedByString:@""] isEqual:@"acd"]);
+        BOOL threw = NO;
+        @try {
+            getAt(array, arrayGet, 3);
+        } @catch (NSException *exception) {
+            threw = [exception.name isEqual:NSRangeException];
+        }
+        check(threw);
+        NSMutableDictionary *dictionary = [NSMutableDictionary dictionary];
+        setKey(dictionary, dictionarySet, @"v", @"k");
+        check([getKey(dictionary, dictionaryGet, @"k") isEqual:@"v"]);
+        check(!getKey(dictionary, dictionaryGet, @"missing"));
+        check([getKey([NSDictionary dictionaryWithObject:@1 forKey:@"n"], dictionaryGet, @"n")
+            isEqual:@1]);
+        id json = [NSJSONSerialization JSONObjectWithData:[@"{\"a\":[1,2]}" dataUsingEncoding:4]
+                                                  options:0
+                                                    error:NULL];
+        check([getAt(getKey(json, dictionaryGet, @"a"), arrayGet, 1) isEqual:@2]);
         printf("%u checks, %u failed\n", checks, failures);
         return failures ? 1 : 0;
     }

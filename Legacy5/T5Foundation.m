@@ -254,7 +254,37 @@ static NSString *TE5RemovingPercent(NSString *self, SEL _cmd) {
 static NSString *TE5AddingPercent(NSString *self, SEL _cmd, NSCharacterSet *allowed) {
     return TE5PercentEncode(self, allowed);
 }
+// Subscripting (array[0], dictionary[@"key"]) calls these methods, and
+// Foundation only has them since iOS 6.
+static id TE5ArrayGet(NSArray *self, SEL _cmd, NSUInteger index) {
+    return [self objectAtIndex:index];
+}
+static void TE5ArraySet(NSMutableArray *self, SEL _cmd, id object, NSUInteger index) {
+    if (index == self.count)
+        [self addObject:object];
+    else
+        [self replaceObjectAtIndex:index withObject:object];
+}
+static id TE5DictionaryGet(NSDictionary *self, SEL _cmd, id key) {
+    return [self objectForKey:key];
+}
+static void TE5DictionarySet(NSMutableDictionary *self, SEL _cmd, id object, id key) {
+    [self setObject:object forKey:key];
+}
+static void TE5AddMissingMethod(Class cls, SEL selector, IMP imp, const char *types) {
+    if (![cls instancesRespondToSelector:selector]) class_addMethod(cls, selector, imp, types);
+}
+// The selectors are arguments so that the tests can run this code on iOS 6+.
+void TE5InstallSubscripting(SEL arrayGet, SEL arraySet, SEL dictionaryGet, SEL dictionarySet) {
+    TE5AddMissingMethod(NSArray.class, arrayGet, (IMP)TE5ArrayGet, "@@:I");
+    TE5AddMissingMethod(NSMutableArray.class, arraySet, (IMP)TE5ArraySet, "v@:@I");
+    TE5AddMissingMethod(NSDictionary.class, dictionaryGet, (IMP)TE5DictionaryGet, "@@:@");
+    TE5AddMissingMethod(NSMutableDictionary.class, dictionarySet, (IMP)TE5DictionarySet, "v@:@@");
+}
 void TE5InstallFoundationShims(void) {
+    TE5InstallSubscripting(
+        @selector(objectAtIndexedSubscript:), @selector(setObject:atIndexedSubscript:),
+        @selector(objectForKeyedSubscript:), @selector(setObject:forKeyedSubscript:));
     Class cls = NSString.class;
     if (![cls instancesRespondToSelector:@selector(containsString:)])
         class_addMethod(cls, @selector(containsString:), (IMP)TE5ContainsString, "c@:@");
