@@ -1,6 +1,6 @@
 # TweetEnabler
 
-A jailbreak tweak that gets Twitter for iPhone 7.29.1 working again on iOS 9.
+A jailbreak tweak that gets Twitter for iPhone 7.29.1 (iOS 9 and later) and 5.0.x (iOS 5-8) working again.
 
 TweetEnabler intercepts the app's network requests and routes them to the current GraphQL API or still-working REST endpoints.
 
@@ -10,8 +10,12 @@ TweetEnabler intercepts the app's network requests and routes them to the curren
 
 ## Supported Environment
 
-- Jailbroken iOS 9 (armv7 / arm64; tested on an iPod touch 5G on iOS 9.3.5)
-- Twitter for iPhone 7.29.1 (other versions are untested)
+| Twitter | iOS | Tested on |
+| --- | --- | --- |
+| 7.29.1 | Jailbroken iOS 9 and later (armv7 / arm64) | iPod touch 5G / iOS 9.3.5, iPhone 5s / iOS 10.3.3 |
+| 5.0.3 | Jailbroken iOS 5-8 (armv7) | iPhone 5 / iOS 6.1.4, iPhone 4S / iOS 6.1.3 |
+
+One `.deb` contains both modules; only the one matching the running Twitter version loads. See [Twitter 5.0.3](#twitter-503) for that version.
 
 ## Signing In
 
@@ -24,36 +28,63 @@ You can sign in with a web `auth_token` cookie.
 
 ## What Works
 
-Verified on an iPod touch 5G running iOS 9.3.5:
-
 - Sign-in and multiple accounts
 - Home timeline (For You and Latest)
 - Notifications tab
-- Posting tweets (text, images, quote tweets)
+- Posting tweets (text, images, quote tweets), replies and retweets
 - Reading full long-form tweets
 - Deleting tweets
 - Liking and unliking
 - Tweet detail and conversation threads
-- Profiles
+- Viewing and editing profiles (bio, avatar, header)
 - All profile tabs (Tweets, Tweets & Replies, Media, Likes)
-- Bookmarks list
+- Search (Top, Latest, People, Photos, Videos) and trends
+- List tweets and members
+- Bookmarks list with paging
 - Direct Messages
+- Creating, viewing and voting in polls
+- Link cards and translation
 - `pic.x.com` to `pic.twitter.com` URL rewrite so images render inline
 - Share sheet action to copy the author's profile URL
 
+Replies, retweets, search, lists, polls, cards and translation come from [TweetEnabler+](https://github.com/shima0625/TweetEnabler-plus), where they were tested on an iPhone 5s running iOS 10.3.3.
+
 ## Known Limitations
 
-Some actions are blocked by X's server-side checks.
+- The News and Broadcasts search tabs are approximated by searching for tweets with links or broadcast URLs.
+- When a tweet has both a photo and a quoted tweet, 7.29.1 prefers the photo and may not show the quote.
+- Video play counts are not shown.
+- Timelines can load slowly or stutter while scrolling.
 
-Retweets (`CreateRetweet`) frequently get HTTP 404 from X, so retrying once or twice is needed and it mostly fails in practice. Quote tweets work normally.
+## Twitter 5.0.3
 
-Search (`SearchTimeline`) is also mostly rejected with HTTP 404 by X. When that happens, TweetEnabler falls back to returning matching user accounts only. Keyword and hashtag tweet searches return empty.
+`TweetEnablerLegacy.dylib` answers the Twitter API v1 requests made by 5.0.3 inside the app. No relay server is involved.
 
-Sending replies is blocked by X's automated-request checks.
+**Requirements:** the system networking on iOS 5-6 has no TLS 1.2, so a separate tweak that adds it is needed. STBridge (iPhone 5) and TLSFix (iPhone 4S) were used for testing. iOS 5, 7 and 8 are build-tested only.
+
+**Signing in:** on the 5.0.3 sign-in screen, put any text in the username field and paste `auth_token` into the password field. The Twitter account in iOS Settings is not used.
+
+**What works**
+
+- Sign-in, home timeline, profiles
+- Tweets, replies, tweets with an image
+- List of users who retweeted
+- Search, stories, suggested users
+- Lists
+- Reading and sending Direct Messages
+- Link cards
+- Push notifications
+
+**Limitations**
+
+- Only the first image of a multi-image tweet is shown.
+- New Direct Messages appear after reopening the app.
+- Stories are built from trends and image search.
+- Drafts do not sync with other devices.
 
 ## Building
 
-Requires Theos and an SDK targeting iOS 9.0 (such as `iPhoneOS10.3.sdk`, configured as `TARGET := iphone:clang:10.3:9.0`). By default, the Makefile builds a universal binary (`armv7` / `arm64`) and outputs the `.deb` package (containing `TweetEnabler.dylib` and `TweetEnabler.plist`) into `packages/`.
+Requires Theos with `iPhoneOS10.3.sdk` (for 7.29.1) and `iPhoneOS9.3.sdk` (for 5.0.3). The `.deb` in `packages/` contains `TweetEnabler.dylib` (`armv7` / `arm64`) and `TweetEnablerLegacy.dylib` (`armv7`).
 
 ```bash
 export THEOS=~/theos
@@ -86,3 +117,5 @@ Copyright (c) 2026 himais0giiiin
 Effective December 24, 2026 (JST), TweetEnabler has changed its license from MIT to the [GNU General Public License v3.0 (GPLv3)](LICENSE).
 
 GPLv3 applies to the use, modification, and redistribution of the version containing this license change and subsequent GPLv3 versions. Commits and releases previously published under MIT remain available under the MIT license, including when used on or after December 24, 2026.
+
+The 5.0.3 module follows [TwitterAPIBridge](https://github.com/Preloading/TwitterAPIBridge) (GPLv3) for the API and response shapes. Third-party code is listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

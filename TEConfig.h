@@ -47,6 +47,9 @@ static NSString *const kQueryIdSearchTimeline       = @"vLHjqbDv7TPFMBkIIO1nOA";
 static NSString *const kQueryIdHomeTimeline         = @"KmJCeZ__ef1fNos7tKN_fg"; // HomeTimeline
 static NSString *const kQueryIdHomeLatestTimeline   = @"IVA5BUbeYPTrpYekQH7jiA"; // HomeLatestTimeline
 static NSString *const kQueryIdNotificationsTimeline = @"XANkUc-HLIcCl8q85rGC2A"; // NotificationsTimeline
+static NSString *const kQueryIdFavoriters           = @"diuvnEjS_ktAbqk2OK9HtA"; // Favoriters
+static NSString *const kQueryIdRetweeters           = @"7jk5HUlv3Xm8zqRCWo8S_Q"; // Retweeters
+static NSString *const kQueryIdConnectTabTimeline = @"6dgsepFxJpz1kU0fNKWeXg"; // ConnectTabTimeline
 
 // Superset of all required GraphQL feature switches verified HTTP 200 across all 19 operations.
 static NSString *const kTEFullFeaturesJSON =
@@ -151,21 +154,21 @@ static inline NSDictionary *TEWebSessionKeychainQuery(NSString *accountID) {
     };
 }
 
+// Only the named account's session is returned. Falling back to "default" here
+// would send one account's requests with another account's cookies.
 static inline NSDictionary *TEReadWebSession(NSString *accountID) {
-    NSArray *candidates = accountID.length ? @[accountID, @"default"] : @[@"default"];
-    for (NSString *acct in candidates) {
-        NSMutableDictionary *q = [TEWebSessionKeychainQuery(acct) mutableCopy];
-        q[(__bridge id)kSecReturnData] = @YES;
-        q[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
-        CFTypeRef res = NULL;
-        if (SecItemCopyMatching((__bridge CFDictionaryRef)q, &res) != errSecSuccess || !res) continue;
-        NSData *data = (__bridge_transfer NSData *)res;
-        id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
-        if ([obj isKindOfClass:[NSDictionary class]] &&
-            [obj[@"auth_token"] isKindOfClass:[NSString class]] &&
-            [obj[@"auth_token"] length] > 0) {
-            return obj;
-        }
+    if (!accountID.length) return nil;
+    NSMutableDictionary *q = [TEWebSessionKeychainQuery(accountID) mutableCopy];
+    q[(__bridge id)kSecReturnData] = @YES;
+    q[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
+    CFTypeRef res = NULL;
+    if (SecItemCopyMatching((__bridge CFDictionaryRef)q, &res) != errSecSuccess || !res) return nil;
+    NSData *data = (__bridge_transfer NSData *)res;
+    id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    if ([obj isKindOfClass:[NSDictionary class]] &&
+        [obj[@"auth_token"] isKindOfClass:[NSString class]] &&
+        [obj[@"auth_token"] length] > 0) {
+        return obj;
     }
     return nil;
 }
@@ -187,4 +190,12 @@ static inline BOOL TESaveWebSession(NSString *accountID, NSString *authToken, NS
     [item addEntriesFromDictionary:upd];
     item[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
     return SecItemAdd((__bridge CFDictionaryRef)item, NULL) == errSecSuccess;
+}
+
+// Stores a ct0 returned by X, unless the account was logged in again meanwhile.
+static inline void TERefreshWebSession(NSString *accountID, NSString *authToken, NSString *ct0) {
+    if (!accountID.length || !authToken.length || !ct0.length) return;
+    NSDictionary *saved = TEReadWebSession(accountID);
+    if ([saved[@"auth_token"] isEqual:authToken] && ![saved[@"ct0"] isEqual:ct0])
+        TESaveWebSession(accountID, authToken, ct0);
 }

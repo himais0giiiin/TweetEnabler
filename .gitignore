@@ -7,3 +7,4 @@ te_debug.log
 te_keychain_dump.txt
 te_last_timeline.json
 *.bin
+tests/bin/
