@@ -31,6 +31,10 @@ endif
 
 include $(THEOS)/makefiles/tweak.mk
 
+# Twitter 5.0.x (iOS 5-8) is a separate armv7 dylib.
+SUBPROJECTS = Legacy5
+include $(THEOS)/makefiles/aggregate.mk
+
 internal-stage::
 	cp LICENSE THIRD_PARTY_NOTICES.md "$(THEOS_STAGING_DIR)/Library/Application Support/TweetEnabler/"
 
