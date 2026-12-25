@@ -1,0 +1,47 @@
+// Protocol constants discovered in https://raw.githubusercontent.com/vladkens/twscrape/main/twscrape/api.py
+// Used as seeds; acceptance is checked against the real service.
+static NSString *const TEListTimelineOperation = @"UMc_lPEeKz_WiKSY8ZT7yw/ListLatestTweetsTimeline";
+static NSString *const TEListMembersOperation = @"vgA6FHTOKJQ1rJ7iiHc0xw/ListMembers";
+static NSDictionary *TEListDefaultFeatures(void) {
+    return @{
+        @"articles_preview_enabled" : @YES,
+        @"c9s_tweet_anatomy_moderator_badge_enabled" : @YES,
+        @"communities_web_enable_tweet_community_results_fetch" : @YES,
+        @"creator_subscriptions_quote_tweet_preview_enabled" : @NO,
+        @"creator_subscriptions_tweet_preview_api_enabled" : @YES,
+        @"freedom_of_speech_not_reach_fetch_enabled" : @YES,
+        @"graphql_is_translatable_rweb_tweet_is_translatable_enabled" : @YES,
+        @"longform_notetweets_consumption_enabled" : @YES,
+        @"longform_notetweets_inline_media_enabled" : @YES,
+        @"longform_notetweets_rich_text_read_enabled" : @YES,
+        @"premium_content_api_read_enabled" : @NO,
+        @"profile_label_improvements_pcf_label_in_post_enabled" : @NO,
+        @"responsive_web_edit_tweet_api_enabled" : @YES,
+        @"responsive_web_enhance_cards_enabled" : @NO,
+        @"responsive_web_graphql_exclude_directive_enabled" : @YES,
+        @"responsive_web_graphql_skip_user_profile_image_extensions_enabled" : @NO,
+        @"responsive_web_graphql_timeline_navigation_enabled" : @YES,
+        @"responsive_web_grok_analysis_button_from_backend" : @NO,
+        @"responsive_web_grok_analyze_button_fetch_trends_enabled" : @NO,
+        @"responsive_web_grok_analyze_post_followups_enabled" : @NO,
+        @"responsive_web_grok_community_note_auto_translation_is_enabled" : @NO,
+        @"responsive_web_grok_image_annotation_enabled" : @NO,
+        @"responsive_web_grok_imagine_annotation_enabled" : @NO,
+        @"responsive_web_grok_share_attachment_enabled" : @NO,
+        @"responsive_web_grok_show_grok_translated_post" : @YES,
+        @"responsive_web_jetfuel_frame" : @NO,
+        @"responsive_web_media_download_video_enabled" : @NO,
+        @"responsive_web_profile_redirect_enabled" : @YES,
+        @"responsive_web_twitter_article_tweet_consumption_enabled" : @YES,
+        @"rweb_tipjar_consumption_enabled" : @YES,
+        @"rweb_video_screen_enabled" : @YES,
+        @"rweb_video_timestamps_enabled" : @YES,
+        @"standardized_nudges_misinfo" : @YES,
+        @"tweet_awards_web_tipping_enabled" : @NO,
+        @"tweet_with_visibility_results_prefer_gql_limited_actions_policy_enabled" : @YES,
+        @"tweet_with_visibility_results_prefer_gql_media_interstitial_enabled" : @NO,
+        @"tweetypie_unmention_optimization_enabled" : @YES,
+        @"verified_phone_label_enabled" : @NO,
+        @"view_counts_everywhere_api_enabled" : @YES,
+    };
+}

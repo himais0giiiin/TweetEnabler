@@ -1,0 +1,10 @@
+{
+  "package": "web-animations-js",
+  "version": "2.3.2",
+  "license": "Apache-2.0",
+  "author": null,
+  "repository": {
+    "url": "git+https://github.com/web-animations/web-animations-js.git",
+    "type": "git"
+  }
+}

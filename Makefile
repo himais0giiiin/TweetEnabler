@@ -1,13 +1,19 @@
 # iPod5,1 / iOS 9.3.5 is 32-bit only -> armv7. arm64 kept for other 64-bit iOS9 devices.
 TARGET := iphone:clang:10.3:9.0
 ARCHS := armv7 arm64
+# Some SDKs carry a private WebKit stub that would hide the public framework.
+TARGET_PRIVATE_FRAMEWORK_INCLUDE_PATH = $(ISYSROOT)/System/Library/Frameworks
+TARGET_PRIVATE_FRAMEWORK_PATH = $(SYSROOT)/System/Library/Frameworks
 
 include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = TweetEnabler
-TweetEnabler_FILES = Tweak.xm ProfileLink.x
+TweetEnabler_FILES = Tweak.xm ProfileLink.x Compat/TECompat.m
 TweetEnabler_CFLAGS = -fobjc-arc -Wall
-TweetEnabler_FRAMEWORKS = Foundation Security UIKit
+# -O0 is the setting the compat layer was tested with on devices.
+Compat/TECompat.m_CFLAGS = -O0
+TweetEnabler_FRAMEWORKS = Foundation Security CFNetwork UIKit WebKit QuartzCore CoreGraphics CoreText
+TweetEnabler_LIBRARIES = substrate
 TweetEnabler_LDFLAGS = -lc++abi -Wl,-U,__Unwind_Resume -Wl,-U,___gxx_personality_v0
 
 ifeq ($(TE_LOGIN_DIAG),1)
@@ -24,6 +30,9 @@ TweetEnabler_CFLAGS += -DTE_DIAG=1
 endif
 
 include $(THEOS)/makefiles/tweak.mk
+
+internal-stage::
+	cp LICENSE THIRD_PARTY_NOTICES.md "$(THEOS_STAGING_DIR)/Library/Application Support/TweetEnabler/"
 
 after-install::
 	install.exec "killall -9 Twitter || true"
