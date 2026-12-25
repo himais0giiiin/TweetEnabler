@@ -1993,7 +1993,7 @@ static NSString *TEUrtBucketOverride(NSString *key, NSString *value) {
     BOOL hasOverride = [override isKindOfClass:[NSString class]]
         && [override length] > 0;
     gTEHasWebSession = (TEReadWebSession(@"default") != nil);
-    TE_LOG(@"loaded v0.3.7; rewrite active (debug=%d, secret=%@, webSession=%d)",
+    TE_LOG(@"loaded v1.0.0; rewrite active (debug=%d, secret=%@, webSession=%d)",
         (int)gTEDebug,
         hasOverride ? @"prefs override" : @"keychain",
         (int)gTEHasWebSession);

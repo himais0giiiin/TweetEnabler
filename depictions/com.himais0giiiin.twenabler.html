@@ -31,7 +31,7 @@
   }
   table { width: 100%; border-collapse: collapse; margin: 8px 0; }
   td { padding: 7px 0; border-bottom: 1px solid #f2f2f7; vertical-align: top; }
-  td:first-child { color: #8e8e93; width: 40%; }
+  td:first-child { color: #8e8e93; width: 34%; padding-right: 8px; }
   a { color: #1DA1F2; text-decoration: none; }
   .lang {
     display: flex; gap: 6px; justify-content: flex-end;
@@ -65,54 +65,104 @@
 <div id="en">
 
 <p class="lead">
-Twitter retired the old v1.1 API, which left <strong>Twitter for iPhone 7.29.1</strong>
-on iOS 9 unable to post or like anything. TweetEnabler intercepts the app's requests
-and re-routes them to the current GraphQL API. The app binary is not patched.
+TweetEnabler v1.0.0 gets <strong>Twitter for iPhone 7.29.1</strong> (iOS 9+) and
+<strong>5.0.x</strong> (iOS 5&ndash;8, tested on 5.0.3) working again on modern X
+(formerly Twitter). It intercepts the app's network requests, routes them to the current
+GraphQL API or still-working REST endpoints, and converts responses back to formats the
+legacy clients understand. The app binary itself is untouched.
 </p>
 
 <div class="note">
-<strong>Nothing to configure.</strong> The credentials used for signing are read from
-Twitter's own keychain at runtime, so multiple accounts work as they are.
+<strong>One package, both modules.</strong> This single <code>.deb</code> includes both
+<code>TweetEnabler.dylib</code> (iOS 9+, armv7 / arm64) and
+<code>TweetEnablerLegacy.dylib</code> (iOS 5&ndash;8, armv7). Only the module matching
+your iOS version loads. No Settings panel or PreferenceLoader is needed; install it,
+force-quit Twitter, and relaunch.
 </div>
 
-<h2>What works</h2>
+<div class="warn">
+<strong>Note for Twitter 5.0.3 (iOS 5&ndash;6):</strong> System networking on iOS 5&ndash;6
+does not support TLS 1.2, so install a separate TLS 1.2 tweak (tested with STBridge on
+iPhone 5 and TLSFix on iPhone 4S). iOS 5, 7, and 8 are build-tested only.
+</div>
+
+<h2>Signing in</h2>
+<p>
+Sign in using a web <code>auth_token</code> cookie from <code>x.com</code> (works on both
+7.29.1 and 5.0.3):
+</p>
 <ul>
-  <li>Posting tweets (text and images)</li>
-  <li>Liking and unliking</li>
-  <li>Retweeting and undoing retweets</li>
-  <li>Tweet detail view</li>
-  <li>Profile view and the profile tweet list</li>
+  <li>Sign in to <code>https://x.com</code> in a desktop or mobile browser.</li>
+  <li>Copy the 40-character <code>auth_token</code> value from Cookies in Developer Tools.</li>
+  <li>In Twitter's login screen, enter any text in the username field, paste
+      <code>auth_token</code> into the password field, and tap Log In.</li>
+</ul>
+<p>On 5.0.3, the Twitter account in iOS Settings is not used.</p>
+
+<h2>What works &mdash; Twitter 7.29.1 (v1.0.0)</h2>
+<ul>
+  <li>Sign-in and multiple accounts</li>
+  <li>Home timeline (For You and Latest) and Notifications tab</li>
+  <li>Posting tweets (text, images, quote tweets), replies, retweets (and unretweeting),
+      long-form tweets, deleting tweets, liking/unliking, tweet detail and conversation threads</li>
+  <li>Viewing and editing profiles (bio, avatar, header) and all profile tabs
+      (Tweets, Tweets &amp; Replies, Media, Likes)</li>
+  <li>Search (Top, Latest, People, Photos, Videos) and trends</li>
+  <li>Lists (tweets, members, paging) and Bookmarks (paging)</li>
+  <li>Direct Messages, polls (create, view, vote), link cards, and translation</li>
+  <li>Inline image fix (<code>pic.x.com</code> to <code>pic.twitter.com</code>) and
+      share sheet action to copy the author's profile URL</li>
 </ul>
 
-<h2>What does not</h2>
-<p>Replies, quote tweets and long-form tweets (over 280 characters) are not supported.</p>
+<h2>What works &mdash; Twitter 5.0.3 / iOS 5&ndash;8 (v1.0.0)</h2>
+<p>On-device Twitter API v1 handling with no relay server required.</p>
+<ul>
+  <li>Sign-in, home timeline, and profiles</li>
+  <li>Tweets, replies, and tweets with an image</li>
+  <li>List of users who retweeted</li>
+  <li>Search, stories, and suggested users</li>
+  <li>Lists</li>
+  <li>Reading and sending Direct Messages</li>
+  <li>Link cards and push notifications</li>
+</ul>
 
-<h2>Usage</h2>
-<p>
-After installing, force-quit Twitter and launch it again. No respring is needed.
-</p>
+<h2>Known limitations</h2>
+<ul>
+  <li><strong>7.29.1:</strong> News and Broadcasts search tabs are approximated by searching
+      for links or broadcast URLs.</li>
+  <li><strong>7.29.1:</strong> When a tweet has both a photo and a quoted tweet, 7.29.1
+      prefers the photo and may not show the quote.</li>
+  <li><strong>7.29.1:</strong> Video play counts are not shown, and timelines can load
+      slowly or stutter while scrolling.</li>
+  <li><strong>5.0.3:</strong> Only the first image of a multi-image tweet is shown.</li>
+  <li><strong>5.0.3:</strong> New Direct Messages appear after reopening the app.</li>
+  <li><strong>5.0.3:</strong> Stories are built from trends and image search, and drafts
+      do not sync with other devices.</li>
+</ul>
 
-<h2>If it stops working</h2>
-<p>
-Twitter changes its GraphQL query identifiers without notice, which makes the affected
-action start failing. You can enter the new value under Settings, TweetEnabler.
-The procedure is described in the README on GitHub.
-</p>
+<h2>Special Thanks</h2>
+<ul>
+  <li><strong>@shima0625</strong> &mdash; TweetEnabler+ and PR #3 (7.29.1 compatibility
+      layer, iOS 5&ndash;8 Twitter 5.0.x support, and device regression tests)</li>
+  <li><strong>@Preloading</strong> &mdash; TwitterAPIBridge (reference for API v1
+      endpoints and response shapes)</li>
+  <li><strong>@vladkens</strong> &mdash; twscrape (reference for bookmark entry and
+      cursor parsing)</li>
+</ul>
 
 <h2>Details</h2>
 <table>
-  <tr><td>App</td><td>Twitter for iPhone 7.29.1</td></tr>
-  <tr><td>OS</td><td>iOS 9 (armv7 / arm64)</td></tr>
-  <tr><td>Tested on</td><td>iPod touch 5G, iOS 9.3.5</td></tr>
-  <tr><td>Depends</td><td>MobileSubstrate, PreferenceLoader</td></tr>
-  <tr><td>License</td><td>MIT</td></tr>
+  <tr><td>Version</td><td>1.0.0</td></tr>
+  <tr><td>App</td><td>Twitter for iPhone 7.29.1 (iOS 9+) / 5.0.x (iOS 5&ndash;8)</td></tr>
+  <tr><td>OS</td><td>iOS 5&ndash;8 (armv7) / iOS 9+ (armv7 / arm64)</td></tr>
+  <tr><td>Tested on</td><td>iPod touch 5G (iOS 9.3.5), iPhone 5s (iOS 10.3.3), iPhone 5 (iOS 6.1.4), iPhone 4S (iOS 6.1.3)</td></tr>
+  <tr><td>Depends</td><td>MobileSubstrate, firmware (&gt;= 5.0)</td></tr>
+  <tr><td>License</td><td>GPL-3.0 (GPLv3), changed from MIT effective 2026-12-24</td></tr>
 </table>
-
-<p>Credentials stay on the device. Nothing is sent anywhere other than Twitter's API.</p>
 
 <h2>Disclaimer</h2>
 <p>
-This software is unofficial and is not affiliated with Twitter (X Corp.). It alters the
+This software is unofficial and is not affiliated with X Corp. It alters the
 app's network traffic in a way that is not officially supported, so use it at your own
 risk. The author accepts no liability for any damage resulting from its use.
 </p>
@@ -124,55 +174,95 @@ risk. The author accepts no liability for any damage resulting from its use.
 <div id="ja" style="display:none">
 
 <p class="lead">
-Twitter が旧 API を廃止したため、iOS 9 の <strong>Twitter for iPhone 7.29.1</strong> は
-投稿もいいねもできなくなりました。TweetEnabler はアプリの通信を横取りし、
-現行の GraphQL API に載せ替えます。アプリ本体は書き換えません。
+TweetEnabler v1.0.0 は、<strong>Twitter for iPhone 7.29.1</strong>（iOS 9 以降）と
+<strong>5.0.x</strong>（iOS 5〜8、5.0.3 で確認）を現在の X（旧 Twitter）で再び使えるようにする Tweak です。
+アプリ本体は書き換えずに通信を横取りし、現行の GraphQL API や稼働中の REST API に載せ替えて応答を変換します。
 </p>
 
 <div class="note">
-<strong>設定は不要です。</strong> 署名に使う認証情報は Twitter 自身のキーチェーンから
-実行時に取得するため、複数アカウントでもそのまま動作します。
+<strong>1 つのパッケージに両方を同梱。</strong> この <code>.deb</code> には
+<code>TweetEnabler.dylib</code>（iOS 9 以降、armv7 / arm64）と
+<code>TweetEnablerLegacy.dylib</code>（iOS 5〜8、armv7）の両方が入っており、
+端末の iOS バージョンに合う側だけが読み込まれます。設定アプリ項目や PreferenceLoader は不要です。
+インストール後、Twitter を完全終了して開き直すだけで動きます。
 </div>
 
-<h2>対応しているもの</h2>
+<div class="warn">
+<strong>Twitter 5.0.3（iOS 5〜6）をご利用の方へ:</strong> iOS 5〜6 の標準通信機能は TLS 1.2 に対応していないため、
+TLS 1.2 を有効化する Tweak を別途導入してください（iPhone 5 は STBridge、iPhone 4S は TLSFix で確認）。
+iOS 5・7・8 はビルドまでの検証です。
+</div>
+
+<h2>新規ログイン</h2>
+<p>
+Web 版の <code>auth_token</code> Cookie でログインできます（7.29.1 / 5.0.3 共通）。
+</p>
 <ul>
-  <li>ツイートの投稿（テキスト、画像）</li>
-  <li>いいねと取り消し</li>
-  <li>リツイートと取り消し</li>
-  <li>ツイートの詳細表示</li>
-  <li>プロフィールの表示とツイート一覧</li>
+  <li>ブラウザで <code>https://x.com</code> にログインする</li>
+  <li>開発者ツール（Cookies）から 40 文字の <code>auth_token</code> をコピーする</li>
+  <li>Twitter のログイン画面でユーザー名欄に適当な文字、パスワード欄に
+      <code>auth_token</code> を貼ってログインを押す</li>
+</ul>
+<p>※ 5.0.3 版では iOS の「設定」にある Twitter アカウント連携は使用しません。</p>
+
+<h2>使える機能 &mdash; Twitter 7.29.1（v1.0.0）</h2>
+<ul>
+  <li>ログインと複数アカウントの追加</li>
+  <li>ホームタイムライン（おすすめ、最新）と通知タブ</li>
+  <li>ツイート投稿（テキスト、画像付き、引用ツイート）、リプライ、リツイート（取り消し含む）、
+      長文ツイートの全文表示、ツイート削除、いいねと取り消し、ツイート詳細と会話一覧</li>
+  <li>プロフィールの表示と編集（自己紹介、アイコン、ヘッダー画像）および各タブ
+      （ツイート、ツイートと返信、メディア、いいね）</li>
+  <li>検索（話題、最新、ユーザー、画像、動画）とトレンド</li>
+  <li>リスト（投稿、メンバー、ページ送り）とブックマーク（ページ送り）</li>
+  <li>DM、アンケート（作成、表示、投票）、リンクカード表示、翻訳</li>
+  <li><code>pic.x.com</code> を <code>pic.twitter.com</code> に書き換えて画像を表示する修正と、
+      共有メニューからの投稿者プロフィール URL コピー</li>
 </ul>
 
-<h2>対応していないもの</h2>
-<p>リプライ、引用ツイート、280 字を超える長文ツイートには対応していません。</p>
+<h2>使える機能 &mdash; Twitter 5.0.3 / iOS 5〜8（v1.0.0）</h2>
+<p>アプリ内で Twitter API v1 を直接処理します。中継サーバーは使いません。</p>
+<ul>
+  <li>ログイン、ホーム、プロフィール（自分と他人）</li>
+  <li>ツイート、リプライ、画像付きツイート</li>
+  <li>リツイートしたユーザーの一覧</li>
+  <li>検索、話題別（ストーリー）、おすすめユーザー</li>
+  <li>リスト</li>
+  <li>DM の一覧と送信</li>
+  <li>リンクカードの表示、プッシュ通知の受信</li>
+</ul>
 
-<h2>使い方</h2>
-<p>
-インストール後、Twitter を完全終了してから起動し直してください。Respring は不要です。
-</p>
+<h2>制限がある機能</h2>
+<ul>
+  <li><strong>7.29.1:</strong> ニュースとライブ放送の検索タブは、リンク付きや放送 URL を含む投稿の検索で代用しています。</li>
+  <li><strong>7.29.1:</strong> 写真と引用元の両方がある投稿では、アプリ側の仕様で写真を優先し、引用元が表示されないことがあります。</li>
+  <li><strong>7.29.1:</strong> 動画の再生回数は表示されません。またタイムラインの読み込みやスクロールが重くなることがあります。</li>
+  <li><strong>5.0.3:</strong> 複数枚の画像があるツイートでは、1 枚目だけを表示します。</li>
+  <li><strong>5.0.3:</strong> DM の新着は、アプリを開き直すと表示されます。</li>
+  <li><strong>5.0.3:</strong> 話題別（ストーリー）はトレンドと画像検索から作成しており、下書きは他の端末と同期されません。</li>
+</ul>
 
-<h2>動かなくなったときは</h2>
-<p>
-Twitter は GraphQL の識別子を予告なく変更するため、該当する操作だけが失敗するように
-なることがあります。その場合は設定アプリの TweetEnabler から新しい値を入力できます。
-手順は GitHub の README にあります。
-</p>
+<h2>Special Thanks</h2>
+<ul>
+  <li><strong>@shima0625</strong> &mdash; TweetEnabler+ および PR #3（7.29.1 互換性改善、iOS 5〜8 の Twitter 5.0.x 対応、実機向け回帰テスト基盤）</li>
+  <li><strong>@Preloading</strong> &mdash; TwitterAPIBridge（5.0.x モジュールの API v1 エンドポイントと応答形式の参考元）</li>
+  <li><strong>@vladkens</strong> &mdash; twscrape（ブックマークのエントリ・カーソル解析の参考元）</li>
+</ul>
 
 <h2>情報</h2>
 <table>
-  <tr><td>対応アプリ</td><td>Twitter for iPhone 7.29.1</td></tr>
-  <tr><td>対応 OS</td><td>iOS 9（armv7 / arm64）</td></tr>
-  <tr><td>動作確認</td><td>iPod touch 5G / iOS 9.3.5</td></tr>
-  <tr><td>依存</td><td>MobileSubstrate, PreferenceLoader</td></tr>
-  <tr><td>ライセンス</td><td>MIT</td></tr>
+  <tr><td>バージョン</td><td>1.0.0</td></tr>
+  <tr><td>対応アプリ</td><td>Twitter for iPhone 7.29.1（iOS 9+）/ 5.0.x（iOS 5〜8）</td></tr>
+  <tr><td>対応 OS</td><td>iOS 5〜8（armv7）/ iOS 9+（armv7 / arm64）</td></tr>
+  <tr><td>動作確認</td><td>iPod touch 5G（iOS 9.3.5）、iPhone 5s（iOS 10.3.3）、iPhone 5（iOS 6.1.4）、iPhone 4S（iOS 6.1.3）</td></tr>
+  <tr><td>依存</td><td>MobileSubstrate, firmware (&gt;= 5.0)</td></tr>
+  <tr><td>ライセンス</td><td>GPL-3.0（GPLv3、2026年12月24日より MIT から変更）</td></tr>
 </table>
-
-<p>認証情報は端末内で完結します。通信先は Twitter の API のみです。</p>
 
 <h2>免責</h2>
 <p>
-このソフトウェアは非公式であり、Twitter（X Corp.）とは一切関係がありません。
-公式に提供されていない方法でアプリの通信を変更するため、利用は自己責任でお願いします。
+このソフトウェアは非公式であり、X Corp.（旧 Twitter）とは関係ありません。
+公式に用意されていない方法でアプリの通信を変更するため、利用は自己責任でお願いします。
 本ソフトウェアの使用によって生じたいかなる損害についても、作者は責任を負いません。
 </p>
 
@@ -190,7 +280,6 @@ Twitter は GraphQL の識別子を予告なく変更するため、該当する
     try { localStorage.setItem('twe-lang', lang); } catch (e) {}
   }
 
-  // English is the default; a Japanese device or a previous choice switches it.
   var saved = null;
   try { saved = localStorage.getItem('twe-lang'); } catch (e) {}
   setLang(saved || ((navigator.language || '').indexOf('ja') === 0 ? 'ja' : 'en'));
