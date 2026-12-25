@@ -551,7 +551,7 @@ static id TEV11TimelineFromInstructions(NSArray *instructions,
                 @"value": TEStr(content[@"value"]) ?: @"",
                 @"cursorType": cursorType,
             } mutableCopy];
-            if (!top) cursor[@"stopOnEmptyResponse"] = @YES;
+            if ([cursorType isEqualToString:@"Bottom"]) cursor[@"stopOnEmptyResponse"] = @NO;
             [cursors addObject:@{
                 @"top": @(top),
                 @"entryId": entryId,
@@ -644,6 +644,13 @@ static id TEV11TimelineFromInstructions(NSArray *instructions,
     };
 }
 
+// "Discover more" posts X appends below the replies; they are not part of the thread.
+static BOOL TEIsRelatedTweetEntry(NSString *entryId) {
+    return [entryId hasPrefix:@"tweetdetailrelatedtweets-"] ||
+           [entryId hasPrefix:@"tweetdetail-related-tweets-"] ||
+           [entryId hasPrefix:@"relatedtweets-"];
+}
+
 // Dedicated TweetDetail -> Twitter 7.29.1 /2/timeline/conversation/<id>.json translator.
 // Emits ancestors + focal tweet as top-level `tweet` entries and each reply thread
 // (`TimelineTimelineModule`) as 7.29.1's native `conversationThread` item so replies
@@ -713,7 +720,27 @@ static id TEV11ConversationFromInstructions(NSArray *instructions,
         NSString *eid = moduleEntryId.length
             ? moduleEntryId
             : [@"conversationThread-" stringByAppendingString:firstTweetId ?: @"0"];
-        if ([seenEntries containsObject:eid]) return;
+        if ([seenEntries containsObject:eid]) {
+            // TimelineAddToModule continues a thread that is already in the list.
+            for (NSUInteger i = 0; i < outEntries.count; i++) {
+                NSDictionary *entry = outEntries[i];
+                if (![entry[@"entryId"] isEqual:eid]) continue;
+                NSDictionary *old = entry[@"content"][@"item"][@"content"][@"conversationThread"];
+                if (!old) return;
+                NSMutableArray *all = [old[@"conversationComponents"] mutableCopy];
+                for (NSDictionary *component in components)
+                    if (![all containsObject:component]) [all addObject:component];
+                NSMutableDictionary *thread = [@{ @"conversationComponents": all } mutableCopy];
+                if (showMore) thread[@"showMoreCursor"] = showMore;
+                outEntries[i] = @{
+                    @"entryId": eid,
+                    @"sortIndex": entry[@"sortIndex"],
+                    @"content": @{ @"item": @{ @"content": @{ @"conversationThread": thread } } },
+                };
+                return;
+            }
+            return;
+        }
         [seenEntries addObject:eid];
 
         NSMutableDictionary *convThread = [@{ @"conversationComponents": components } mutableCopy];
@@ -747,6 +774,7 @@ static id TEV11ConversationFromInstructions(NSArray *instructions,
             NSString *entryType = TEStr(content[@"entryType"]) ?: TEStr(content[@"__typename"]) ?: @"";
             NSString *entryId = TEStr(entry[@"entryId"]) ?: @"";
             if ([entryId rangeOfString:@"promoted-tweet"].location != NSNotFound) continue;
+            if (TEIsRelatedTweetEntry(entryId)) continue;
 
             if ([entryType isEqualToString:@"TimelineTimelineCursor"]) {
                 NSString *cVal = TEStr(content[@"value"]);
@@ -754,7 +782,7 @@ static id TEV11ConversationFromInstructions(NSArray *instructions,
                 NSString *cType = TEStr(content[@"cursorType"]) ?: @"Bottom";
                 BOOL top = [cType isEqualToString:@"Top"];
                 NSMutableDictionary *cursor = [@{ @"value": cVal, @"cursorType": cType } mutableCopy];
-                if (!top) cursor[@"stopOnEmptyResponse"] = @YES;
+                if ([cType isEqualToString:@"Bottom"]) cursor[@"stopOnEmptyResponse"] = @NO;
                 [cursors addObject:@{ @"top": @(top), @"entryId": entryId, @"cursor": cursor }];
             } else if ([entryType isEqualToString:@"TimelineTimelineModule"]) {
                 NSArray *items = TEArr(content[@"items"]);
@@ -769,7 +797,7 @@ static id TEV11ConversationFromInstructions(NSArray *instructions,
                         NSString *cType = TEStr(ic[@"cursorType"]) ?: @"ShowMoreThreads";
                         BOOL top = [cType isEqualToString:@"Top"];
                         NSMutableDictionary *cursor = [@{ @"value": cVal, @"cursorType": cType } mutableCopy];
-                        if (!top) cursor[@"stopOnEmptyResponse"] = @YES;
+                        if ([cType isEqualToString:@"Bottom"]) cursor[@"stopOnEmptyResponse"] = @NO;
                         [cursors addObject:@{ @"top": @(top), @"entryId": entryId, @"cursor": cursor }];
                     }
                     continue;

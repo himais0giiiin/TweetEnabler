@@ -113,6 +113,8 @@ static inline void TEApplyWebSessionToRequest(NSMutableURLRequest *req,
     [req setValue:kTEWebUserAgent forHTTPHeaderField:@"User-Agent"];
     [req setValue:nil forHTTPHeaderField:@"X-Twitter-Client"];
     [req setValue:nil forHTTPHeaderField:@"X-Twitter-Client-Version"];
+    // iOS 9 cannot decode Brotli, so never let X choose it.
+    [req setValue:@"gzip, deflate" forHTTPHeaderField:@"Accept-Encoding"];
 }
 
 // Exchanges an `auth_token` (and optional `ct0`) against X's Viewer GraphQL endpoint
@@ -161,7 +163,11 @@ static inline void TEPerformWebSessionLogin(NSURLSession *session,
 
             if ([restId isKindOfClass:[NSString class]] && restId.length &&
                 [screenName isKindOfClass:[NSString class]] && screenName.length) {
-                TESaveWebSession(restId, authToken, freshCt0);
+                if (!TESaveWebSession(restId, authToken, freshCt0)) {
+                    TE_LOG(@"web-session login: could not save the session to the keychain");
+                    completion(nil, 500, @"Could not save the session to the keychain.");
+                    return;
+                }
                 TESaveWebSession(@"default", authToken, freshCt0);
                 TE_LOG(@"web-session login succeeded for @%@ (id=%@)", screenName, restId);
                 NSDictionary *xauth = @{
@@ -174,8 +180,13 @@ static inline void TEPerformWebSessionLogin(NSURLSession *session,
                 return;
             }
             TE_LOG(@"web-session login failed (HTTP=%ld, len=%lu)", (long)st, (unsigned long)data.length);
-            completion(nil, (st >= 400 && st <= 599) ? st : 401,
-                @"Invalid or expired auth_token. Copy a fresh auth_token cookie from x.com.");
+            if (st == 401 || st == 403) {
+                completion(nil, st,
+                    @"Invalid or expired auth_token. Copy a fresh auth_token cookie from x.com.");
+            } else {
+                completion(nil, (st >= 400 && st <= 599) ? st : 502,
+                    @"X returned an unexpected response. Try again later.");
+            }
         }] resume];
     };
 
@@ -195,6 +206,7 @@ static inline void TEPerformWebSessionLogin(NSURLSession *session,
     [boot setValue:kTEWebUserAgent forHTTPHeaderField:@"User-Agent"];
     [boot setValue:@"https://x.com" forHTTPHeaderField:@"Origin"];
     [boot setValue:@"https://x.com/" forHTTPHeaderField:@"Referer"];
+    [boot setValue:@"gzip, deflate" forHTTPHeaderField:@"Accept-Encoding"];
 
     [[session dataTaskWithRequest:boot completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
         NSString *ct0 = TEExtractCt0FromResponse(r);

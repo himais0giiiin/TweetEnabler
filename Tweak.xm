@@ -418,6 +418,39 @@ static NSMutableDictionary *TEBodyStash(void) {
     return stash;
 }
 
+// Tasks that never start leave their context behind, so the oldest one is
+// dropped once the stash is full. Requests still in flight keep theirs.
+static NSString *TEStashContext(NSDictionary *context) {
+    static NSMutableArray *order;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ order = [NSMutableArray array]; });
+
+    NSString *key = [[NSUUID UUID] UUIDString];
+    NSMutableDictionary *stash = TEBodyStash();
+    @synchronized (stash) {
+        stash[key] = context;
+        [order addObject:key];
+        while (order.count > 256) {
+            [stash removeObjectForKey:order[0]];
+            [order removeObjectAtIndex:0];
+        }
+    }
+    return key;
+}
+
+static NSDictionary *TETakeContext(NSURLRequest *request) {
+    NSString *key = [request valueForHTTPHeaderField:kTEBodyHeader];
+    if (!key.length) return nil;
+    NSMutableDictionary *stash = TEBodyStash();
+    @synchronized (stash) {
+        NSDictionary *context = stash[key];
+        [stash removeObjectForKey:key];
+        return context;
+    }
+}
+
+static NSMutableURLRequest *TEBuildRewrite(NSURLRequest *request, NSData *formBody);
+
 static NSURLSession *TEInternalSession(void) {
     static NSURLSession *session;
     static dispatch_once_t once;
@@ -510,13 +543,16 @@ static void TELogReplyResult(NSData *data, NSURLResponse *response, NSError *err
 }
 
 - (void)startLoading {
-    NSString *key = [self.request valueForHTTPHeaderField:kTEBodyHeader];
-    NSMutableDictionary *stash = TEBodyStash();
-    @synchronized (stash) {
-        _context = stash[key];
-        if (key) [stash removeObjectForKey:key];
-    }
+    _context = TETakeContext(self.request);
+    [self te_startRequest:self.request];
+}
+
+- (void)te_startRequest:(NSURLRequest *)request {
     NSString *op = _context[@"op"] ?: @"";
+    if ([op isEqualToString:@"ResolveScreenName"]) {
+        [self te_resolveScreenName];
+        return;
+    }
 
     // Handle /auth/1/xauth_password.json Web-session login emulation.
     if ([op isEqualToString:@"XAuthWebLogin"]) {
@@ -547,7 +583,7 @@ static void TELogReplyResult(NSData *data, NSURLResponse *response, NSError *err
     }
 
     NSData *body = _context[@"body"];
-    NSMutableURLRequest *req = [self.request mutableCopy];
+    NSMutableURLRequest *req = [request mutableCopy];
     [req setValue:nil forHTTPHeaderField:kTEBodyHeader];
     [req setValue:@"1" forHTTPHeaderField:kTEInternalHeader];
     if (body) req.HTTPBody = body;
@@ -585,9 +621,7 @@ static void TELogReplyResult(NSData *data, NSURLResponse *response, NSError *err
                     return;
                 }
                 NSString *newCt0 = TEExtractCt0FromResponse(resp);
-                if (newCt0.length && ws[@"auth_token"]) {
-                    TESaveWebSession(acctId, ws[@"auth_token"], newCt0);
-                }
+                TERefreshWebSession(acctId, ws[@"auth_token"], newCt0);
                 NSInteger status = [resp isKindOfClass:[NSHTTPURLResponse class]]
                     ? [(NSHTTPURLResponse *)resp statusCode] : 200;
                 NSMutableDictionary *cleanHeaders = [NSMutableDictionary dictionary];
@@ -633,9 +667,7 @@ static void TELogReplyResult(NSData *data, NSURLResponse *response, NSError *err
             if (strongSelf) {
                 NSDictionary *ws = strongSelf->_context[@"webSession"];
                 NSString *newCt0 = TEExtractCt0FromResponse(resp);
-                if (newCt0.length && ws[@"auth_token"]) {
-                    TESaveWebSession(strongSelf->_context[@"accountId"], ws[@"auth_token"], newCt0);
-                }
+                TERefreshWebSession(strongSelf->_context[@"accountId"], ws[@"auth_token"], newCt0);
             }
             if (isReply && strongSelf) TELogReplyResult(data, resp, err);
             [strongSelf te_finishWithData:data response:resp error:err];
@@ -862,6 +894,50 @@ static void TELogReplyResult(NSData *data, NSURLResponse *response, NSError *err
     return YES;
 }
 
+// UserTweets and Likes take a numeric ID. When the app only gave a screen name,
+// look the ID up first and then rewrite the original request with it.
+- (void)te_resolveScreenName {
+    NSURLRequest *original = _context[@"original"];
+    NSMutableURLRequest *lookup = [_context[@"lookup"] mutableCopy];
+    [lookup setValue:@"1" forHTTPHeaderField:kTEInternalHeader];
+    __weak __typeof(self) weakSelf = self;
+    _task = [TEInternalSession() dataTaskWithRequest:lookup
+        completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+            TETweetProtocol *strongSelf = weakSelf;
+            if (!strongSelf) return;
+            if (err) {
+                [strongSelf.client URLProtocol:strongSelf didFailWithError:err];
+                return;
+            }
+            id json = data.length
+                ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+            NSDictionary *user = TEDict(TEDict(TEDict(json)[@"data"])[@"user"]);
+            NSString *userId = TEStr(TEDict(user[@"result"])[@"rest_id"]);
+            NSURLComponents *url = [NSURLComponents componentsWithURL:original.URL
+                                              resolvingAgainstBaseURL:NO];
+            NSMutableURLRequest *next = nil;
+            if (TEIsDecimalID(userId)) {
+                NSString *query = url.percentEncodedQuery;
+                url.percentEncodedQuery = [(query.length ? [query stringByAppendingString:@"&"] : @"")
+                    stringByAppendingFormat:@"user_id=%@", userId];
+                NSMutableURLRequest *named = [original mutableCopy];
+                named.URL = url.URL;
+                next = TEBuildRewrite(named, nil);
+            }
+            if (!next) {
+                NSInteger status = [resp isKindOfClass:[NSHTTPURLResponse class]]
+                    ? [(NSHTTPURLResponse *)resp statusCode] : 0;
+                [strongSelf te_deliverJSON:@{
+                    @"errors": @[@{ @"code": @34, @"message": @"User not found." }]
+                } status:(status >= 400 ? status : 404)];
+                return;
+            }
+            strongSelf->_context = TETakeContext(next);
+            [strongSelf te_startRequest:next];
+        }];
+    [_task resume];
+}
+
 - (void)stopLoading {
     [_task cancel];
     _task = nil;
@@ -1027,6 +1103,11 @@ static NSDictionary *TECreateTweetVariables(NSDictionary *form) {
     if (attachmentURL.length) {
         variables[@"attachment_url"] = attachmentURL;
     }
+    // A poll is created as a card first; the post only refers to it.
+    NSString *cardURI = form[@"card_uri"];
+    if ([cardURI hasPrefix:@"card://"] && TEIsDecimalID([cardURI substringFromIndex:7])) {
+        variables[@"card_uri"] = cardURI;
+    }
     return variables;
 }
 
@@ -1035,7 +1116,7 @@ static NSMutableURLRequest *TEBuildRelayReply(NSString *origin, NSString *token,
     NSString *accountID = [[token componentsSeparatedByString:@"-"] firstObject];
     NSString *text = variables[@"tweet_text"];
     if (!TEIsDecimalID(parentID) || !TEIsDecimalID(accountID) || !text.length ||
-        variables[@"attachment_url"] || [variables[@"media"][@"media_entities"] count]) return nil;
+        variables[@"attachment_url"] || variables[@"card_uri"] || [variables[@"media"][@"media_entities"] count]) return nil;
 
     NSString *relayKey = TEReadRelayKey(origin);
     NSData *body = [NSJSONSerialization dataWithJSONObject:@{@"parent_id": parentID,
@@ -1043,13 +1124,8 @@ static NSMutableURLRequest *TEBuildRelayReply(NSString *origin, NSString *token,
         @"exclude_reply_user_ids": variables[@"reply"][@"exclude_reply_user_ids"]}
         options:0 error:NULL];
     if (!body) return nil;
-    NSString *bodyKey = [[NSUUID UUID] UUIDString];
-    NSMutableDictionary *stash = TEBodyStash();
-    @synchronized (stash) {
-        if (stash.count > 16) [stash removeAllObjects];
-        stash[bodyKey] = @{@"relayKey": relayKey ?: @"", @"body": body,
-            @"relayAccount": accountID, @"relayParent": parentID, @"relayText": text};
-    }
+    NSString *bodyKey = TEStashContext(@{@"relayKey": relayKey ?: @"", @"body": body,
+        @"relayAccount": accountID, @"relayParent": parentID, @"relayText": text});
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:
         [NSURL URLWithString:[origin stringByAppendingString:@"/reply"]]];
     request.HTTPMethod = @"POST";
@@ -1059,16 +1135,6 @@ static NSMutableURLRequest *TEBuildRelayReply(NSString *origin, NSString *token,
     [request setValue:bodyKey forHTTPHeaderField:kTEBodyHeader];
     [request setValue:@"1" forHTTPHeaderField:kTERelayRequest];
     return request;
-}
-
-static NSString *TEStashContext(NSDictionary *context) {
-    NSString *key = [[NSUUID UUID] UUIDString];
-    NSMutableDictionary *stash = TEBodyStash();
-    @synchronized (stash) {
-        if (stash.count > 24) [stash removeAllObjects];
-        stash[key] = context;
-    }
-    return key;
 }
 
 static NSMutableURLRequest *TEBuildRewrite(NSURLRequest *request, NSData *formBody) {
@@ -1213,6 +1279,24 @@ static NSMutableURLRequest *TEBuildRewrite(NSURLRequest *request, NSData *formBo
                 prefsError ?: @"key absent or empty");
             return nil;
         }
+    }
+
+    NSString *screenName = form[@"screen_name"];
+    if ((op == TEOperationUserTimeline || op == TEOperationUserLikes) &&
+        !TEIsDecimalID(subjectId) && screenName.length) {
+        NSString *name = [screenName hasPrefix:@"@"] ? [screenName substringFromIndex:1] : screenName;
+        NSMutableURLRequest *lookup = TEBuildGraphQLGet(@"UserByScreenName",
+            TEQueryIdForKey(prefs, @"user_screen_query_id", kQueryIdUserByScreen),
+            TEJSONString(@{ @"screen_name": name, @"withGrokTranslatedBio": @YES }),
+            TEFeaturesJSONString(prefs, nil), kTEFullFieldTogglesJSON,
+            token, tokenSecret, webSession);
+        if (!lookup) return nil;
+        NSMutableURLRequest *req = [request mutableCopy];
+        [req setValue:TEStashContext(@{ @"op": @"ResolveScreenName",
+                                        @"lookup": lookup,
+                                        @"original": [request copy] })
+            forHTTPHeaderField:kTEBodyHeader];
+        return req;
     }
 
     // --- 3. GraphQL GET Operations (reads, timelines, search, conversations, profiles) ---
