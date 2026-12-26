@@ -9,7 +9,7 @@
       "views": [
         {
           "class": "DepictionMarkdownView",
-          "markdown": "TweetEnabler **v1.0.0** gets **Twitter for iPhone 7.29.1** (iOS 9+) and **5.0.x** (iOS 5-8, tested on 5.0.3) working again on modern X (formerly Twitter). It intercepts the app's network requests, routes them to the current GraphQL API or still-working REST endpoints, and converts responses back to formats the legacy clients understand. The app binary itself is untouched.\n\nBoth `TweetEnabler.dylib` (iOS 9+, armv7 / arm64) and `TweetEnablerLegacy.dylib` (iOS 5-8, armv7) ship in one `.deb`; only the module matching your iOS version loads. No Settings panel or PreferenceLoader is needed; install it, force-quit Twitter, and relaunch.\n\n**Note for Twitter 5.0.3 (iOS 5-6):** Install a separate TLS 1.2 tweak (tested with STBridge on iPhone 5 and TLSFix on iPhone 4S). iOS 5, 7, and 8 are build-tested only."
+          "markdown": "TweetEnabler **v1.0.1** gets **Twitter for iPhone 7.29.1** (iOS 9+) and **5.0.x** (iOS 5-8, tested on 5.0.3) working again on modern X (formerly Twitter). It intercepts the app's network requests, routes them to the current GraphQL API or still-working REST endpoints, and converts responses back to formats the legacy clients understand. The app binary itself is untouched.\n\n**What's new in v1.0.1:** Fixes the immediate startup crash on iOS 9.3.5 caused by CFNetwork HTTP/2 103 Early Hints, and switches iOS 9 `x-client-transaction-id` initialization to native computation instead of `WKWebView`.\n\nBoth `TweetEnabler.dylib` (iOS 9+, armv7 / arm64) and `TweetEnablerLegacy.dylib` (iOS 5-8, armv7) ship in one `.deb`; only the module matching your iOS version loads. No Settings panel or PreferenceLoader is needed; install it, force-quit Twitter, and relaunch.\n\n**Note for Twitter 5.0.3 (iOS 5-6):** Install a separate TLS 1.2 tweak (tested with STBridge on iPhone 5 and TLSFix on iPhone 4S). iOS 5, 7, and 8 are build-tested only."
         },
         { "class": "DepictionSeparatorView" },
         { "class": "DepictionHeaderView", "title": "Signing in" },
@@ -18,13 +18,13 @@
           "markdown": "Sign in using a web `auth_token` cookie from `x.com` (works on both 7.29.1 and 5.0.3): copy the 40-character `auth_token` value from browser Cookies, enter any text in the username field, and paste `auth_token` into the password field. On 5.0.3, the Twitter account in iOS Settings is not used."
         },
         { "class": "DepictionSeparatorView" },
-        { "class": "DepictionHeaderView", "title": "What works — Twitter 7.29.1 (v1.0.0)" },
+        { "class": "DepictionHeaderView", "title": "What works — Twitter 7.29.1 (v1.0.1)" },
         {
           "class": "DepictionMarkdownView",
           "markdown": "- Sign-in and multiple accounts\n- Home timeline (For You and Latest) and Notifications tab\n- Tweets (text, images, quote tweets), replies, retweets (and unretweeting), long-form tweets, deleting tweets, likes/unlikes, tweet detail and conversation threads\n- Viewing and editing profiles (bio, avatar, header) and all profile tabs (Tweets, Tweets & Replies, Media, Likes)\n- Search (Top, Latest, People, Photos, Videos) and trends\n- Lists (tweets, members, paging) and Bookmarks (paging)\n- Direct Messages, polls (create, view, vote), link cards, and translation\n- Inline image fix (`pic.x.com` to `pic.twitter.com`) and share sheet copy author profile URL"
         },
         { "class": "DepictionSeparatorView" },
-        { "class": "DepictionHeaderView", "title": "What works — Twitter 5.0.3 / iOS 5-8 (v1.0.0)" },
+        { "class": "DepictionHeaderView", "title": "What works — Twitter 5.0.3 / iOS 5-8 (v1.0.1)" },
         {
           "class": "DepictionMarkdownView",
           "markdown": "On-device Twitter API v1 handling with no relay server required.\n\n- Sign-in, home timeline, and profiles\n- Tweets, replies, and tweets with an image\n- List of users who retweeted\n- Search, stories, and suggested users\n- Lists\n- Reading and sending Direct Messages\n- Link cards and push notifications"
@@ -56,7 +56,7 @@
       "views": [
         {
           "class": "DepictionMarkdownView",
-          "markdown": "TweetEnabler **v1.0.0** は、**Twitter for iPhone 7.29.1**（iOS 9 以降）と **5.0.x**（iOS 5〜8、5.0.3 で確認）を現在の X（旧 Twitter）で再び使えるようにする Tweak です。アプリ本体は書き換えずに通信を横取りし、現行の GraphQL API や稼働中の REST API に載せ替えて応答を変換します。\n\n1 つの `.deb` に `TweetEnabler.dylib`（iOS 9 以降、armv7 / arm64）と `TweetEnablerLegacy.dylib`（iOS 5〜8、armv7）の両方が入っており、iOS バージョンに合う側だけが読み込まれます。設定アプリ項目や PreferenceLoader は不要です。インストール後に Twitter を完全終了して開き直してください。\n\n**Twitter 5.0.3（iOS 5〜6）の注意:** TLS 1.2 を有効化する Tweak（iPhone 5 は STBridge、iPhone 4S は TLSFix で確認）を別途導入してください。iOS 5・7・8 はビルドまでの検証です。"
+          "markdown": "TweetEnabler **v1.0.1** は、**Twitter for iPhone 7.29.1**（iOS 9 以降）と **5.0.x**（iOS 5〜8、5.0.3 で確認）を現在の X（旧 Twitter）で再び使えるようにする Tweak です。アプリ本体は書き換えずに通信を横取りし、現行の GraphQL API や稼働中の REST API に載せ替えて応答を変換します。\n\n**v1.0.1 の修正:** iOS 9.3.5 で CFNetwork の HTTP/2 103 Early Hints により起動直後に落ちる不具合を修正しました。また、iOS 9 での `x-client-transaction-id` 初期化を `WKWebView` からネイティブ計算へ切り替えました。\n\n1 つの `.deb` に `TweetEnabler.dylib`（iOS 9 以降、armv7 / arm64）と `TweetEnablerLegacy.dylib`（iOS 5〜8、armv7）の両方が入っており、iOS バージョンに合う側だけが読み込まれます。設定アプリ項目や PreferenceLoader は不要です。インストール後に Twitter を完全終了して開き直してください。\n\n**Twitter 5.0.3（iOS 5〜6）の注意:** TLS 1.2 を有効化する Tweak（iPhone 5 は STBridge、iPhone 4S は TLSFix で確認）を別途導入してください。iOS 5・7・8 はビルドまでの検証です。"
         },
         { "class": "DepictionSeparatorView" },
         { "class": "DepictionHeaderView", "title": "新規ログイン" },
@@ -65,13 +65,13 @@
           "markdown": "Web 版 `x.com` の Cookie から 40 文字の `auth_token` をコピーし、ユーザー名欄に適当な文字、パスワード欄に `auth_token` を貼ってログインします（7.29.1 / 5.0.3 共通）。5.0.3 では iOS の「設定」にある Twitter アカウント連携は使用しません。"
         },
         { "class": "DepictionSeparatorView" },
-        { "class": "DepictionHeaderView", "title": "使える機能 — Twitter 7.29.1（v1.0.0）" },
+        { "class": "DepictionHeaderView", "title": "使える機能 — Twitter 7.29.1（v1.0.1）" },
         {
           "class": "DepictionMarkdownView",
           "markdown": "- ログインと複数アカウントの追加\n- ホームタイムライン（おすすめ、最新）と通知タブ\n- ツイート投稿（テキスト、画像付き、引用ツイート）、リプライ、リツイート（取り消し含む）、長文ツイートの全文表示、ツイート削除、いいねと取り消し、ツイート詳細と会話一覧\n- プロフィールの表示と編集（自己紹介、アイコン、ヘッダー画像）および各タブ（ツイート、ツイートと返信、メディア、いいね）\n- 検索（話題、最新、ユーザー、画像、動画）とトレンド\n- リスト（投稿、メンバー、ページ送り）とブックマーク（ページ送り）\n- DM、アンケート（作成、表示、投票）、リンクカード表示、翻訳\n- `pic.x.com` を `pic.twitter.com` に書き換えて画像を表示する修正、共有メニューからの投稿者プロフィール URL コピー"
         },
         { "class": "DepictionSeparatorView" },
-        { "class": "DepictionHeaderView", "title": "使える機能 — Twitter 5.0.3 / iOS 5〜8（v1.0.0）" },
+        { "class": "DepictionHeaderView", "title": "使える機能 — Twitter 5.0.3 / iOS 5〜8（v1.0.1）" },
         {
           "class": "DepictionMarkdownView",
           "markdown": "アプリ内で Twitter API v1 を直接処理します。中継サーバーは使いません。\n\n- ログイン、ホーム、プロフィール（自分と他人）\n- ツイート、リプライ、画像付きツイート\n- リツイートしたユーザーの一覧\n- 検索、話題別（ストーリー）、おすすめユーザー\n- リスト\n- DM の一覧と送信\n- リンクカードの表示、プッシュ通知の受信"
@@ -94,7 +94,7 @@
       "class": "DepictionStackView",
       "tabname": "Info",
       "views": [
-        { "class": "DepictionTableTextView", "title": "Version", "text": "1.0.0" },
+        { "class": "DepictionTableTextView", "title": "Version", "text": "1.0.1" },
         { "class": "DepictionTableTextView", "title": "App", "text": "Twitter for iPhone 7.29.1 (iOS 9+) / 5.0.x (iOS 5-8)" },
         { "class": "DepictionTableTextView", "title": "OS", "text": "iOS 5-8 (armv7) / iOS 9+ (armv7 / arm64)" },
         { "class": "DepictionTableTextView", "title": "Tested on", "text": "iPod touch 5G (iOS 9.3.5), iPhone 5s (iOS 10.3.3), iPhone 5 (iOS 6.1.4), iPhone 4S (iOS 6.1.3)" },
