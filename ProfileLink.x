@@ -175,6 +175,8 @@ static NSURL *TEAuthorURL(NSArray *items) {
 
 %hook UIActivityViewController
 - (instancetype)initWithActivityItems:(NSArray *)items applicationActivities:(NSArray *)activities {
+    NSString *appVersion = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+    if ([appVersion isKindOfClass:[NSString class]] && [appVersion integerValue] < 6) return %orig;
     NSDictionary *prefs = [NSDictionary dictionaryWithContentsOfFile:TE_PREFS_PATH];
     id enabled = prefs[@"enabled"];
     if ([enabled respondsToSelector:@selector(boolValue)] && ![enabled boolValue]) return %orig;

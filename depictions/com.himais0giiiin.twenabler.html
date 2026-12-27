@@ -65,40 +65,41 @@
 <div id="en">
 
 <p class="lead">
-TweetEnabler v1.0.2 gets <strong>Twitter for iPhone 7.29.1</strong> (iOS 9+) and
-<strong>5.0.x</strong> (iOS 5&ndash;8, tested on 5.0.3) working again on modern X
-(formerly Twitter). It intercepts the app's network requests, routes them to the current
-GraphQL API or still-working REST endpoints, and converts responses back to formats the
-legacy clients understand. The app binary itself is untouched.
+TweetEnabler v1.1.0 gets <strong>Twitter for iPhone 7.29.1</strong> (iOS 9+),
+<strong>6.x</strong> (iOS 8+, tested on 6.13.6), <strong>5.0.x</strong> (iOS 5&ndash;8,
+tested on 5.0.3), and <strong>Tweetbot 2.7.2</strong> (iOS 5&ndash;8) working again on
+modern X (formerly Twitter). It intercepts the app's network requests, routes them to
+the current GraphQL API or still-working REST endpoints, and converts responses back to
+formats the legacy clients understand. The app binary itself is untouched.
 </p>
 
 <div class="note">
-<strong>What's new in v1.0.2:</strong> Respects the app/device language for
-<code>x-twitter-client-language</code> and account settings instead of hardcoding
-Japanese (fixes Japanese text appearing in Notifications on non-Japanese devices), and
-adds English fallbacks for compatibility messages. (v1.0.1 fixed the iOS 9.3.5 startup
-crash caused by HTTP/2 103 Early Hints and switched iOS 9 header initialization to
-native computation.)
+<strong>What's new in v1.1.0:</strong> Added <strong>Twitter for iPhone 6.x</strong>
+support (<code>TweetEnabler.dylib</code> now targets iOS 8.0+, armv7 / arm64; tested on
+Twitter 6.13.6). Added <strong>Tweetbot 2.7.2</strong> support in
+<code>TweetEnablerLegacy.dylib</code> (iOS 5&ndash;8, armv7) via PR #5 by
+<strong>@potechilike &amp; Muse [AI]</strong>.
 </div>
 
 <div class="note">
 <strong>One package, both modules.</strong> This single <code>.deb</code> includes both
-<code>TweetEnabler.dylib</code> (iOS 9+, armv7 / arm64) and
+<code>TweetEnabler.dylib</code> (iOS 8+, armv7 / arm64) and
 <code>TweetEnablerLegacy.dylib</code> (iOS 5&ndash;8, armv7). Only the module matching
 your iOS version loads. No Settings panel or PreferenceLoader is needed; install it,
-force-quit Twitter, and relaunch.
+force-quit the app, and relaunch.
 </div>
 
 <div class="warn">
-<strong>Note for Twitter 5.0.3 (iOS 5&ndash;6):</strong> System networking on iOS 5&ndash;6
-does not support TLS 1.2, so install a separate TLS 1.2 tweak (tested with STBridge on
-iPhone 5 and TLSFix on iPhone 4S). iOS 5, 7, and 8 are build-tested only.
+<strong>Note for Twitter 5.0.3 / Tweetbot 2.7.2 (iOS 5&ndash;6):</strong> System
+networking on iOS 5&ndash;6 does not support TLS 1.2, so install a separate TLS 1.2 tweak
+(tested with STBridge on iPhone 5, TLSFix on iPhone 4S, and Secure Bridge for Tweetbot).
+iOS 5, 7, and 8 are build-tested only.
 </div>
 
 <h2>Signing in</h2>
 <p>
-Sign in using a web <code>auth_token</code> cookie from <code>x.com</code> (works on both
-7.29.1 and 5.0.3):
+Sign in using a web <code>auth_token</code> cookie from <code>x.com</code> (works on
+Twitter 7.29.1, 6.x, and 5.0.3):
 </p>
 <ul>
   <li>Sign in to <code>https://x.com</code> in a desktop or mobile browser.</li>
@@ -106,9 +107,10 @@ Sign in using a web <code>auth_token</code> cookie from <code>x.com</code> (work
   <li>In Twitter's login screen, enter any text in the username field, paste
       <code>auth_token</code> into the password field, and tap Log In.</li>
 </ul>
-<p>On 5.0.3, the Twitter account in iOS Settings is not used.</p>
+<p>On 5.0.3, the Twitter account in iOS Settings is not used. On Tweetbot 2.7.2, enter
+<code>auth_token</code> into the form shown on the OAuth page (<code>/oauth/authorize</code>).</p>
 
-<h2>What works &mdash; Twitter 7.29.1 (v1.0.2)</h2>
+<h2>What works &mdash; Twitter 7.29.1 (v1.1.0)</h2>
 <ul>
   <li>Sign-in and multiple accounts</li>
   <li>Home timeline (For You and Latest) and Notifications tab</li>
@@ -123,7 +125,16 @@ Sign in using a web <code>auth_token</code> cookie from <code>x.com</code> (work
       share sheet action to copy the author's profile URL</li>
 </ul>
 
-<h2>What works &mdash; Twitter 5.0.3 / iOS 5&ndash;8 (v1.0.2)</h2>
+<h2>What works &mdash; Twitter 6.x / iOS 8+ (v1.1.0)</h2>
+<p>Tested on Twitter 6.13.6 (iPod touch 5G, iOS 9.3.5). Handles v1.1 traffic, certificate
+pinning, and SPDY inside <code>TweetEnabler.dylib</code>.</p>
+<ul>
+  <li>Sign-in, home timeline with paging, notifications (activity), and search</li>
+  <li>Profiles and media tab, tweet detail and conversation threads, and Direct Messages</li>
+  <li>Posting tweets, likes, and retweets (including unretweeting)</li>
+</ul>
+
+<h2>What works &mdash; Twitter 5.0.3 / iOS 5&ndash;8 (v1.1.0)</h2>
 <p>On-device Twitter API v1 handling with no relay server required.</p>
 <ul>
   <li>Sign-in, home timeline, and profiles</li>
@@ -135,6 +146,15 @@ Sign in using a web <code>auth_token</code> cookie from <code>x.com</code> (work
   <li>Link cards and push notifications</li>
 </ul>
 
+<h2>What works &mdash; Tweetbot 2.7.2 / iOS 5&ndash;8 (v1.1.0)</h2>
+<p>Added in PR #5 by <strong>@potechilike &amp; Muse [AI]</strong> inside
+<code>TweetEnablerLegacy.dylib</code>.</p>
+<ul>
+  <li>OAuth-page <code>auth_token</code> login</li>
+  <li>Home timeline, posting, likes, retweets, replies, and quote tweets (<code>attachment_url</code>)</li>
+  <li>Direct Messages, search, lists, profiles, and conversations (ancestor chain)</li>
+</ul>
+
 <h2>Known limitations</h2>
 <ul>
   <li><strong>7.29.1:</strong> News and Broadcasts search tabs are approximated by searching
@@ -143,14 +163,20 @@ Sign in using a web <code>auth_token</code> cookie from <code>x.com</code> (work
       prefers the photo and may not show the quote.</li>
   <li><strong>7.29.1:</strong> Video play counts are not shown, and timelines can load
       slowly or stutter while scrolling.</li>
+  <li><strong>6.x:</strong> Real iOS 8 and <code>arm64</code> hardware are untested;
+      7.29.1-only UI fix hooks are disabled on 6.x.</li>
   <li><strong>5.0.3:</strong> Only the first image of a multi-image tweet is shown.</li>
   <li><strong>5.0.3:</strong> New Direct Messages appear after reopening the app.</li>
   <li><strong>5.0.3:</strong> Stories are built from trends and image search, and drafts
       do not sync with other devices.</li>
+  <li><strong>Tweetbot 2.7.2:</strong> Conversations show the ancestor chain only; push
+      notifications and streaming are not supported.</li>
 </ul>
 
 <h2>Special Thanks</h2>
 <ul>
+  <li><strong>@potechilike &amp; Muse [AI]</strong> &mdash; PR #5 (Tweetbot 2.7.2 support
+      in <code>Legacy5</code>)</li>
   <li><strong>@shima0625</strong> &mdash; TweetEnabler+ and PR #3 (7.29.1 compatibility
       layer, iOS 5&ndash;8 Twitter 5.0.x support, and device regression tests)</li>
   <li><strong>@Preloading</strong> &mdash; TwitterAPIBridge (reference for API v1
@@ -161,10 +187,10 @@ Sign in using a web <code>auth_token</code> cookie from <code>x.com</code> (work
 
 <h2>Details</h2>
 <table>
-  <tr><td>Version</td><td>1.0.2</td></tr>
-  <tr><td>App</td><td>Twitter for iPhone 7.29.1 (iOS 9+) / 5.0.x (iOS 5&ndash;8)</td></tr>
-  <tr><td>OS</td><td>iOS 5&ndash;8 (armv7) / iOS 9+ (armv7 / arm64)</td></tr>
-  <tr><td>Tested on</td><td>iPod touch 5G (iOS 9.3.5), iPhone 5s (iOS 10.3.3), iPhone 5 (iOS 6.1.4), iPhone 4S (iOS 6.1.3)</td></tr>
+  <tr><td>Version</td><td>1.1.0</td></tr>
+  <tr><td>App</td><td>Twitter 7.29.1 (iOS 9+) / 6.x (iOS 8+) / 5.0.x (iOS 5&ndash;8), Tweetbot 2.7.2 (iOS 5&ndash;8)</td></tr>
+  <tr><td>OS</td><td>iOS 5&ndash;8 (armv7) / iOS 8+ (armv7 / arm64)</td></tr>
+  <tr><td>Tested on</td><td>iPod touch 5G (iOS 9.3.5, 6.1.3), iPhone 5s (iOS 10.3.3), iPhone 5 (iOS 6.1.4, 6.1.3), iPhone 4S (iOS 6.1.3)</td></tr>
   <tr><td>Depends</td><td>MobileSubstrate, firmware (&gt;= 5.0)</td></tr>
   <tr><td>License</td><td>GPL-3.0 (GPLv3), changed from MIT effective 2026-12-24</td></tr>
 </table>
@@ -183,32 +209,37 @@ risk. The author accepts no liability for any damage resulting from its use.
 <div id="ja" style="display:none">
 
 <p class="lead">
-TweetEnabler v1.0.2 は、<strong>Twitter for iPhone 7.29.1</strong>（iOS 9 以降）と
-<strong>5.0.x</strong>（iOS 5〜8、5.0.3 で確認）を現在の X（旧 Twitter）で再び使えるようにする Tweak です。
+TweetEnabler v1.1.0 は、<strong>Twitter for iPhone 7.29.1</strong>（iOS 9 以降）、
+<strong>6.x</strong>（iOS 8 以降、6.13.6 で確認）、<strong>5.0.x</strong>（iOS 5〜8、5.0.3 で確認）、
+および <strong>Tweetbot 2.7.2</strong>（iOS 5〜8）を現在の X（旧 Twitter）で再び使えるようにする Tweak です。
 アプリ本体は書き換えずに通信を横取りし、現行の GraphQL API や稼働中の REST API に載せ替えて応答を変換します。
 </p>
 
 <div class="note">
-<strong>v1.0.2 の修正:</strong> <code>x-twitter-client-language</code> ヘッダとアカウント設定で日本語が固定されていた問題を修正し、アプリ／端末の言語設定を反映するようにしました（日本語以外の環境で通知に日本語が混ざる不具合を解消）。あわせて互換処理のエラー・案内文言に英語フォールバックを追加しました。（v1.0.1 では iOS 9.3.5 の HTTP/2 103 Early Hints による起動時クラッシュを修正し、ヘッダ初期化をネイティブ計算へ切り替えています。）
+<strong>v1.1.0 の変更点:</strong> <strong>Twitter for iPhone 6.x</strong> に対応しました
+（<code>TweetEnabler.dylib</code> の対象を iOS 8.0 以降・armv7 / arm64 に拡大、Twitter 6.13.6 で確認）。
+また、<strong>@potechilike &amp; Muse [AI]</strong> さんの PR #5 を取り込み、
+<code>TweetEnablerLegacy.dylib</code>（iOS 5〜8、armv7）に <strong>Tweetbot 2.7.2</strong> 対応を追加しました。
 </div>
 
 <div class="note">
 <strong>1 つのパッケージに両方を同梱。</strong> この <code>.deb</code> には
-<code>TweetEnabler.dylib</code>（iOS 9 以降、armv7 / arm64）と
+<code>TweetEnabler.dylib</code>（iOS 8 以降、armv7 / arm64）と
 <code>TweetEnablerLegacy.dylib</code>（iOS 5〜8、armv7）の両方が入っており、
 端末の iOS バージョンに合う側だけが読み込まれます。設定アプリ項目や PreferenceLoader は不要です。
-インストール後、Twitter を完全終了して開き直すだけで動きます。
+インストール後、アプリを完全終了して開き直すだけで動きます。
 </div>
 
 <div class="warn">
-<strong>Twitter 5.0.3（iOS 5〜6）をご利用の方へ:</strong> iOS 5〜6 の標準通信機能は TLS 1.2 に対応していないため、
-TLS 1.2 を有効化する Tweak を別途導入してください（iPhone 5 は STBridge、iPhone 4S は TLSFix で確認）。
+<strong>Twitter 5.0.3 / Tweetbot 2.7.2（iOS 5〜6）をご利用の方へ:</strong> iOS 5〜6 の標準通信機能は
+TLS 1.2 に対応していないため、TLS 1.2 を有効化する Tweak を別途導入してください
+（iPhone 5 は STBridge、iPhone 4S は TLSFix、Tweetbot は Secure Bridge 等で確認）。
 iOS 5・7・8 はビルドまでの検証です。
 </div>
 
 <h2>新規ログイン</h2>
 <p>
-Web 版の <code>auth_token</code> Cookie でログインできます（7.29.1 / 5.0.3 共通）。
+Web 版の <code>auth_token</code> Cookie でログインできます（Twitter 7.29.1 / 6.x / 5.0.3 共通）。
 </p>
 <ul>
   <li>ブラウザで <code>https://x.com</code> にログインする</li>
@@ -216,9 +247,10 @@ Web 版の <code>auth_token</code> Cookie でログインできます（7.29.1 /
   <li>Twitter のログイン画面でユーザー名欄に適当な文字、パスワード欄に
       <code>auth_token</code> を貼ってログインを押す</li>
 </ul>
-<p>※ 5.0.3 版では iOS の「設定」にある Twitter アカウント連携は使用しません。</p>
+<p>※ 5.0.3 版では iOS の「設定」にある Twitter アカウント連携は使用しません。Tweetbot 2.7.2 では
+OAuth 画面（<code>/oauth/authorize</code>）に表示される入力欄に <code>auth_token</code> を入力します。</p>
 
-<h2>使える機能 &mdash; Twitter 7.29.1（v1.0.2）</h2>
+<h2>使える機能 &mdash; Twitter 7.29.1（v1.1.0）</h2>
 <ul>
   <li>ログインと複数アカウントの追加</li>
   <li>ホームタイムライン（おすすめ、最新）と通知タブ</li>
@@ -233,7 +265,15 @@ Web 版の <code>auth_token</code> Cookie でログインできます（7.29.1 /
       共有メニューからの投稿者プロフィール URL コピー</li>
 </ul>
 
-<h2>使える機能 &mdash; Twitter 5.0.3 / iOS 5〜8（v1.0.2）</h2>
+<h2>使える機能 &mdash; Twitter 6.x / iOS 8+（v1.1.0）</h2>
+<p>Twitter 6.13.6（iPod touch 5G、iOS 9.3.5）で確認済み。<code>TweetEnabler.dylib</code> 内で v1.1 通信、証明書ピンニング、SPDY を処理します。</p>
+<ul>
+  <li>ログイン、ホームタイムラインとページ送り、通知（アクティビティ）、検索</li>
+  <li>プロフィールとメディアタブ、ツイート詳細と会話一覧、DM</li>
+  <li>ツイート投稿、いいね、リツイート（取り消し含む）</li>
+</ul>
+
+<h2>使える機能 &mdash; Twitter 5.0.3 / iOS 5〜8（v1.1.0）</h2>
 <p>アプリ内で Twitter API v1 を直接処理します。中継サーバーは使いません。</p>
 <ul>
   <li>ログイン、ホーム、プロフィール（自分と他人）</li>
@@ -245,18 +285,29 @@ Web 版の <code>auth_token</code> Cookie でログインできます（7.29.1 /
   <li>リンクカードの表示、プッシュ通知の受信</li>
 </ul>
 
+<h2>使える機能 &mdash; Tweetbot 2.7.2 / iOS 5〜8（v1.1.0）</h2>
+<p><strong>@potechilike &amp; Muse [AI]</strong> さんによる PR #5 で <code>TweetEnablerLegacy.dylib</code> に追加されました。</p>
+<ul>
+  <li>OAuth 画面での <code>auth_token</code> ログイン</li>
+  <li>ホームタイムライン、投稿、いいね、リツイート、リプライ、引用ツイート（<code>attachment_url</code> 対応）</li>
+  <li>DM、検索、リスト、プロフィール、会話表示（祖先チェーン）</li>
+</ul>
+
 <h2>制限がある機能</h2>
 <ul>
   <li><strong>7.29.1:</strong> ニュースとライブ放送の検索タブは、リンク付きや放送 URL を含む投稿の検索で代用しています。</li>
   <li><strong>7.29.1:</strong> 写真と引用元の両方がある投稿では、アプリ側の仕様で写真を優先し、引用元が表示されないことがあります。</li>
   <li><strong>7.29.1:</strong> 動画の再生回数は表示されません。またタイムラインの読み込みやスクロールが重くなることがあります。</li>
+  <li><strong>6.x:</strong> iOS 8 実機および <code>arm64</code> 端末での動作は未確認です。7.29.1 専用の UI 補正フックは無効になります。</li>
   <li><strong>5.0.3:</strong> 複数枚の画像があるツイートでは、1 枚目だけを表示します。</li>
   <li><strong>5.0.3:</strong> DM の新着は、アプリを開き直すと表示されます。</li>
   <li><strong>5.0.3:</strong> 話題別（ストーリー）はトレンドと画像検索から作成しており、下書きは他の端末と同期されません。</li>
+  <li><strong>Tweetbot 2.7.2:</strong> 会話表示は祖先チェーンのみ（アプリ仕様）です。プッシュ通知とストリーミングは非対応です。</li>
 </ul>
 
 <h2>Special Thanks</h2>
 <ul>
+  <li><strong>@potechilike &amp; Muse [AI]</strong> &mdash; PR #5（<code>Legacy5</code> での Tweetbot 2.7.2 対応）</li>
   <li><strong>@shima0625</strong> &mdash; TweetEnabler+ および PR #3（7.29.1 互換性改善、iOS 5〜8 の Twitter 5.0.x 対応、実機向け回帰テスト基盤）</li>
   <li><strong>@Preloading</strong> &mdash; TwitterAPIBridge（5.0.x モジュールの API v1 エンドポイントと応答形式の参考元）</li>
   <li><strong>@vladkens</strong> &mdash; twscrape（ブックマークのエントリ・カーソル解析の参考元）</li>
@@ -264,10 +315,10 @@ Web 版の <code>auth_token</code> Cookie でログインできます（7.29.1 /
 
 <h2>情報</h2>
 <table>
-  <tr><td>バージョン</td><td>1.0.2</td></tr>
-  <tr><td>対応アプリ</td><td>Twitter for iPhone 7.29.1（iOS 9+）/ 5.0.x（iOS 5〜8）</td></tr>
-  <tr><td>対応 OS</td><td>iOS 5〜8（armv7）/ iOS 9+（armv7 / arm64）</td></tr>
-  <tr><td>動作確認</td><td>iPod touch 5G（iOS 9.3.5）、iPhone 5s（iOS 10.3.3）、iPhone 5（iOS 6.1.4）、iPhone 4S（iOS 6.1.3）</td></tr>
+  <tr><td>バージョン</td><td>1.1.0</td></tr>
+  <tr><td>対応アプリ</td><td>Twitter 7.29.1（iOS 9+）/ 6.x（iOS 8+）/ 5.0.x（iOS 5〜8）、Tweetbot 2.7.2（iOS 5〜8）</td></tr>
+  <tr><td>対応 OS</td><td>iOS 5〜8（armv7）/ iOS 8+（armv7 / arm64）</td></tr>
+  <tr><td>動作確認</td><td>iPod touch 5G（iOS 9.3.5、6.1.3）、iPhone 5s（iOS 10.3.3）、iPhone 5（iOS 6.1.4、6.1.3）、iPhone 4S（iOS 6.1.3）</td></tr>
   <tr><td>依存</td><td>MobileSubstrate, firmware (&gt;= 5.0)</td></tr>
   <tr><td>ライセンス</td><td>GPL-3.0（GPLv3、2026年12月24日より MIT から変更）</td></tr>
 </table>

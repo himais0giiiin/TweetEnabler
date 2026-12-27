@@ -2,7 +2,7 @@
 
 ## ビルド
 
-Theos と、7.29.1 版用の iPhoneOS10.3.sdk（ターゲット 9.0）、5.0.3 版用の iPhoneOS9.3.sdk（ターゲット 5.0）を使います。iPod touch 5G（iPod5,1）は 32bit 端末なので armv7 が必須です。Makefile は標準で armv7 と arm64 のユニバーサルバイナリを出力します。
+Theos と、7.29.1 / 6.x 版用の iPhoneOS11.4.sdk（ターゲット 8.0）、5.0.x / Tweetbot 2.7.2 版用の iPhoneOS9.3.sdk（ターゲット 5.0）を使います。iPod touch 5G（iPod5,1）は 32bit 端末なので armv7 が必須です。Makefile は標準で armv7 と arm64 のユニバーサルバイナリを出力します。
 
 ```bash
 export THEOS=~/theos
@@ -29,7 +29,7 @@ THEOS=/home/ios9build/theos FINALPACKAGE=1 make clean package
 | `ProfileLink.x` | iOS 共有メニューへの項目追加（投稿者のプロフィール URL コピー） |
 | `TELog.h` | ログ出力 |
 | `Compat/` | 7.29.1 向けの補正。`Tweak.xm` が作ったリクエストと応答を、もう一段外側で直す |
-| `Legacy5/` | Twitter 5.0.x 用のモジュール（iOS 5〜8、armv7） |
+| `Legacy5/` | Twitter 5.0.x / Tweetbot 2.7.2 用のモジュール（iOS 5〜8、armv7） |
 | `layout/` | 端末に入れるファイル。iOS 9 でヘッダーを計算するための JavaScript |
 | `tests/` | 端末で動かす回帰テスト。`tests/build.sh` でビルドする |
 

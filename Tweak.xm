@@ -14,6 +14,7 @@
 #import <notify.h>
 #import <dlfcn.h>
 #import <objc/runtime.h>
+#import <substrate.h>
 #import "TELog.h"
 #import "TEConfig.h"
 #import "TEReplyRelay.h"
@@ -22,6 +23,17 @@
 
 BOOL gTEDebug = TE_DEBUG_FORCED;
 static BOOL gTEHasWebSession = NO;
+static BOOL gTEActive = YES;
+static BOOL gTEIsV6 = NO;
+static NSInteger TEAppMajorVersion(void) {
+    static NSInteger major = 0;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        id v = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+        major = [v isKindOfClass:[NSString class]] ? [v integerValue] : 0;
+    });
+    return major;
+}
 #if TE_LOGIN_DIAG
 NSTimeInterval gTELoginTraceUntil;
 #endif
@@ -40,6 +52,7 @@ static NSString *const kConversationShowPath   = @"/conversation/show.json";
 static NSString *const kUserShowPath           = @"/users/show.json";
 static NSString *const kUsersLookupPath        = @"/users/lookup.json";
 static NSString *const kVerifyCredentialsPath  = @"/account/verify_credentials.json";
+static NSString *const kAccountSettingsPath    = @"/account/settings.json";
 static NSString *const kPinTweetPath           = @"/account/pin_tweet.json";
 static NSString *const kUnpinTweetPath         = @"/account/unpin_tweet.json";
 static NSString *const kUserTimelinePath       = @"/timeline/user.json";
@@ -48,6 +61,10 @@ static NSString *const kStatusesHomeTlPath     = @"/statuses/home_timeline.json"
 static NSString *const kHomeTimelinePath       = @"/timeline/home.json";
 static NSString *const kHomeLatestTimelinePath = @"/timeline/home_latest.json";
 static NSString *const kStatusesMentionsTlPath = @"/statuses/mentions_timeline.json";
+static NSString *const kStatusesMediaTlPath    = @"/statuses/media_timeline.json";
+static NSString *const kActivityAboutMePath    = @"/activity/about_me.json";
+static NSString *const kActivityUnreadPath     = @"/activity/about_me/unread.json";
+static NSString *const kHelpConfigPath         = @"/help/configuration.json";
 static NSString *const kProfileTimelineMarker  = @"/timeline/profile/";
 static NSString *const kMediaTimelineMarker    = @"/timeline/media/";
 static NSString *const kFavTimelineMarker      = @"/timeline/favorites/";
@@ -85,8 +102,108 @@ typedef NS_ENUM(NSInteger, TEOperation) {
     TEOperationUnpinTweet,
     TEOperationHomeTimeline,
     TEOperationNotifications,
+    TEOperationActivityAboutMe,
+    TEOperationHelpConfig,
     TEOperationWebPassthrough,
 };
+
+// Lightweight thread-safe caches for Twitter v6 pagination (max_id -> cursor),
+// unretweet mapping (retweet_id -> source_tweet_id), and Viewer user profile.
+static NSMutableDictionary *TEV6CursorStore(void) {
+    static NSMutableDictionary *s;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ s = [NSMutableDictionary dictionary]; });
+    return s;
+}
+static void TEV6SaveCursorForItems(NSString *scope, NSString *cursor, NSArray *ids) {
+    if (!scope.length || !cursor.length || cursor.length > 4096 || !ids.count) return;
+    NSMutableDictionary *store = TEV6CursorStore();
+    @synchronized (store) {
+        if (store.count > 2048) [store removeAllObjects];
+        for (id rawId in ids) {
+            NSString *ident = [rawId isKindOfClass:[NSString class]] ? rawId : [rawId description];
+            if (!ident.length) continue;
+            store[[scope stringByAppendingFormat:@"|%@", ident]] = cursor;
+            unsigned long long n = strtoull(ident.UTF8String, NULL, 10);
+            if (n > 0) store[[scope stringByAppendingFormat:@"|%llu", n - 1]] = cursor;
+        }
+    }
+}
+static NSString *TEV6LookupCursor(NSString *scope, NSString *maxId) {
+    if (!scope.length || !maxId.length) return nil;
+    NSMutableDictionary *store = TEV6CursorStore();
+    @synchronized (store) {
+        return store[[scope stringByAppendingFormat:@"|%@", maxId]];
+    }
+}
+static NSMutableDictionary *TEV6RetweetMap(void) {
+    static NSMutableDictionary *s;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ s = [NSMutableDictionary dictionary]; });
+    return s;
+}
+static void TEV6NoteRetweet(NSString *retweetId, NSString *sourceId) {
+    if (!retweetId.length || !sourceId.length) return;
+    NSMutableDictionary *map = TEV6RetweetMap();
+    @synchronized (map) {
+        if (map.count > 2048) [map removeAllObjects];
+        map[retweetId] = sourceId;
+    }
+}
+static NSString *TEV6LookupRetweetSource(NSString *retweetId) {
+    if (!retweetId.length) return nil;
+    NSMutableDictionary *map = TEV6RetweetMap();
+    @synchronized (map) { return map[retweetId]; }
+}
+static void TEV6NoteRetweetsInTweets(id tweetsObj, NSString *accountId) {
+    if (!accountId.length) return;
+    NSArray *arr = nil;
+    if ([tweetsObj isKindOfClass:[NSArray class]]) arr = tweetsObj;
+    else if ([tweetsObj isKindOfClass:[NSDictionary class]]) {
+        NSDictionary *twDict = TEDict(TEDict(tweetsObj[@"twitter_objects"])[@"tweets"]);
+        if (twDict) arr = twDict.allValues;
+    }
+    for (NSDictionary *t in arr ?: @[]) {
+        if (![t isKindOfClass:[NSDictionary class]]) continue;
+        NSDictionary *rt = TEDict(t[@"retweeted_status"]);
+        NSString *uid = TEStr(TEDict(t[@"user"])[@"id_str"]) ?: TEStr(t[@"user_id_str"]);
+        if (rt && [uid isEqualToString:accountId]) {
+            TEV6NoteRetweet(TEStr(t[@"id_str"]), TEStr(rt[@"id_str"]));
+        }
+    }
+}
+static NSMutableDictionary *TEV6ViewerStore(void) {
+    static NSMutableDictionary *s;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ s = [NSMutableDictionary dictionary]; });
+    return s;
+}
+static void TEV6SaveViewer(NSString *accountId, NSDictionary *user) {
+    if (!accountId.length || ![user isKindOfClass:[NSDictionary class]]) return;
+    NSMutableDictionary *store = TEV6ViewerStore();
+    @synchronized (store) { store[accountId] = user; }
+}
+static NSDictionary *TEV6GetViewer(NSString *accountId) {
+    if (!accountId.length) return nil;
+    NSMutableDictionary *store = TEV6ViewerStore();
+    @synchronized (store) { return store[accountId]; }
+}
+static NSArray *TEV6ExtractTweetIDs(id translated) {
+    NSMutableArray *ids = [NSMutableArray array];
+    if ([translated isKindOfClass:[NSArray class]]) {
+        for (NSDictionary *t in (NSArray *)translated) {
+            NSString *tid = [t isKindOfClass:[NSDictionary class]] ? TEStr(t[@"id_str"]) : nil;
+            if (tid.length) [ids addObject:tid];
+        }
+    } else if ([translated isKindOfClass:[NSDictionary class]]) {
+        NSArray *tl = TEArr(TEDict(translated[@"response"])[@"timeline"]);
+        for (NSDictionary *e in tl ?: @[]) {
+            NSString *tid = TEStr(TEDict(e[@"tweet"])[@"id"]);
+            if (tid.length) [ids addObject:tid];
+        }
+    }
+    return ids;
+}
 
 // Marks a request we rewrote so the protocol below claims it, and carries the
 // key to its stashed context. Stripped before the request goes out.
@@ -512,14 +629,40 @@ static void TELogReplyResult(NSData *data, NSURLResponse *response, NSError *err
 - (BOOL)te_fallbackSearchTypeahead:(NSString *)query;
 @end
 
+static NSData *TEReadRequestBody(NSURLRequest *request) {
+    if (request.HTTPBody.length) return request.HTTPBody;
+    NSInputStream *stream = request.HTTPBodyStream;
+    if (!stream) return nil;
+    NSMutableData *out = [NSMutableData data];
+    uint8_t buf[16384];
+    const NSUInteger kMaxBytes = 32 * 1024 * 1024;
+    [stream open];
+    while ([stream hasBytesAvailable]) {
+        NSInteger n = [stream read:buf maxLength:sizeof(buf)];
+        if (n <= 0) break;
+        if (out.length + (NSUInteger)n > kMaxBytes) break;
+        [out appendBytes:buf length:(NSUInteger)n];
+    }
+    [stream close];
+    return out.length ? out : nil;
+}
+
+static inline BOOL TEIsInterceptedRequest(NSURLRequest *request);
+
 @implementation TETweetProtocol {
     NSURLSessionDataTask *_task;
     NSDictionary *_context;
 }
 
 + (BOOL)canInitWithRequest:(NSURLRequest *)request {
-    return [request valueForHTTPHeaderField:kTEBodyHeader] != nil
-        && [request valueForHTTPHeaderField:kTEInternalHeader] == nil;
+    if (!gTEActive) return NO;
+    if ([request valueForHTTPHeaderField:kTEInternalHeader] != nil) return NO;
+    if ([request valueForHTTPHeaderField:kTEBodyHeader] != nil) return YES;
+    if (gTEIsV6 && TEIsTwitterHost(request.URL.host)) {
+        TE_DBG(@"v6 NSURLProtocol saw %@ %@", request.HTTPMethod ?: @"GET", request.URL.path ?: @"/");
+        return TEIsInterceptedRequest(request);
+    }
+    return NO;
 }
 
 + (NSURLRequest *)canonicalRequestForRequest:(NSURLRequest *)request {
@@ -544,6 +687,38 @@ static void TELogReplyResult(NSData *data, NSURLResponse *response, NSError *err
 
 - (void)startLoading {
     _context = TETakeContext(self.request);
+    if (!_context && gTEIsV6) {
+        NSData *body = TEReadRequestBody(self.request);
+        NSMutableURLRequest *rw = TEBuildRewrite(self.request, body);
+        if (rw) {
+            _context = TETakeContext(rw);
+            [self te_startRequest:rw];
+            return;
+        }
+        // Forward untouched so non-rewritten requests never fail or loop.
+        NSMutableURLRequest *pass = [self.request mutableCopy];
+        [pass setValue:@"1" forHTTPHeaderField:kTEInternalHeader];
+        if (body.length) pass.HTTPBody = body;
+        __weak __typeof(self) weakSelf = self;
+        _task = [TEInternalSession() dataTaskWithRequest:pass
+            completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+                TETweetProtocol *strongSelf = weakSelf;
+                if (!strongSelf) return;
+                id<NSURLProtocolClient> client = strongSelf.client;
+                if (err) {
+                    [client URLProtocol:strongSelf didFailWithError:err];
+                    return;
+                }
+                if (resp) {
+                    [client URLProtocol:strongSelf didReceiveResponse:resp
+                        cacheStoragePolicy:NSURLCacheStorageNotAllowed];
+                }
+                if (data.length) [client URLProtocol:strongSelf didLoadData:data];
+                [client URLProtocolDidFinishLoading:strongSelf];
+            }];
+        [_task resume];
+        return;
+    }
     [self te_startRequest:self.request];
 }
 
@@ -573,6 +748,13 @@ static void TELogReplyResult(NSData *data, NSURLResponse *response, NSError *err
                     } status:(httpStatus >= 400 ? httpStatus : 401)];
                 }
             });
+        return;
+    }
+
+    if ([op isEqualToString:@"StaticJSON"]) {
+        id payload = _context[@"staticJSON"];
+        NSInteger st = [_context[@"staticStatus"] integerValue];
+        [self te_deliverJSON:payload status:(st > 0 ? st : 200)];
         return;
     }
 
@@ -650,6 +832,11 @@ static void TELogReplyResult(NSData *data, NSURLResponse *response, NSError *err
                     [origURL.path rangeOfString:@"media/upload"].location != NSNotFound) {
                     TE_LOG(@"web passthrough %@ (%@) -> HTTP %ld (%lu bytes)",
                         origURL.path, origURL.query ?: @"-", (long)status, (unsigned long)data.length);
+                }
+                if (gTEIsV6 && [origURL.path hasSuffix:kActivityUnreadPath] && status == 200 && data.length == 0) {
+                    data = [@"{\"cursor\":\"0\"}" dataUsingEncoding:NSUTF8StringEncoding];
+                    cleanHeaders[@"Content-Length"] = [@(data.length) stringValue];
+                    cleanHeaders[@"Content-Type"] = @"application/json;charset=utf-8";
                 }
                 id<NSURLProtocolClient> client = strongSelf.client;
                 [client URLProtocol:strongSelf didReceiveResponse:outResp
@@ -746,10 +933,35 @@ static void TELogReplyResult(NSData *data, NSURLResponse *response, NSError *err
         if (q.length && [self te_fallbackSearchTypeahead:q]) return;
     }
 
+    // Handle ActivityAboutMe (/2/notifications/all.json -> /1.1/activity/about_me.json array).
+    if ([op isEqualToString:@"ActivityAboutMe"]) {
+        if (status >= 200 && status < 300 && [json isKindOfClass:[NSDictionary class]]) {
+            NSString *bottomCursor = nil;
+            NSString *acctId = _context[@"accountId"] ?: @"";
+            NSArray *activities = TEV11ActivitiesFromNotifications(json, TEV6GetViewer(acctId), &bottomCursor);
+            if (bottomCursor.length && activities.count) {
+                NSMutableArray *posIds = [NSMutableArray arrayWithCapacity:activities.count];
+                for (NSDictionary *act in activities) {
+                    NSString *mp = TEStr(act[@"min_position"]);
+                    if (mp.length) [posIds addObject:mp];
+                }
+                TEV6SaveCursorForItems(_context[@"cursorScope"], bottomCursor, posIds);
+            }
+            TE_LOG(@"ActivityAboutMe ok -> translated %lu activities (cursor=%d)",
+                (unsigned long)activities.count, bottomCursor.length > 0);
+            [self te_deliverJSON:activities status:200];
+            return;
+        }
+        TE_LOG(@"ActivityAboutMe failed HTTP=%ld bytes=%lu", (long)status, (unsigned long)data.length);
+        [self te_deliverJSON:@[] status:(status >= 400 ? status : 200)];
+        return;
+    }
+
     // Handle SearchTypeaheadFallback response directly.
     if ([op isEqualToString:@"SearchTypeaheadFallback"]) {
         id translated = (status >= 200 && status < 300 && [json isKindOfClass:[NSDictionary class]])
-            ? TEV11SearchFallbackFromTypeahead(json, _context[@"id"], [_context[@"v11Search"] boolValue])
+            ? TEV11SearchFallbackFromTypeaheadEx(json, _context[@"id"],
+                [_context[@"v11Search"] boolValue], [_context[@"universalSearch"] boolValue])
             : nil;
         if (translated) {
             TE_LOG(@"SearchTimeline 404 -> typeahead user fallback ok (q=%@)", _context[@"id"] ?: @"");
@@ -794,6 +1006,30 @@ static void TELogReplyResult(NSData *data, NSURLResponse *response, NSError *err
             if (fetchId.length && [self te_fetchTweet:fetchId force:force]) return;
         }
         if (translated) {
+            if ([op isEqualToString:@"Viewer"] && tweet) {
+                TEV6SaveViewer(_context[@"accountId"] ?: TEStr(tweet[@"id_str"]), tweet);
+            }
+            if ([op isEqualToString:@"CreateRetweet"] && tweet && TEStr(_context[@"id"]).length) {
+                TEV6NoteRetweet(TEStr(tweet[@"id_str"]), TEStr(_context[@"id"]));
+            }
+            if (gTEIsV6) {
+                TEV6NoteRetweetsInTweets(translated, _context[@"accountId"]);
+                NSString *cScope = _context[@"cursorScope"];
+                if (cScope.length) {
+                    NSArray *inst = nil;
+                    if ([op isEqualToString:@"HomeTimeline"] || [op isEqualToString:@"HomeLatestTimeline"]) {
+                        inst = TEArr(TEDict(TEDict(json[@"data"][@"home"])[@"home_timeline_urt"])[@"instructions"]);
+                    } else if ([op isEqualToString:@"UserTweets"] || [op isEqualToString:@"UserTweetsAndReplies"] ||
+                               [op isEqualToString:@"UserRepliesTimeline"] || [op isEqualToString:@"UserMedia"] ||
+                               [op isEqualToString:@"Likes"]) {
+                        NSDictionary *ur = TEDict(TEDict(json[@"data"][@"user"])[@"result"]);
+                        NSDictionary *tl = TEDict(ur[@"timeline_v2"]) ?: TEDict(ur[@"timeline"]);
+                        inst = TEArr(TEDict(tl[@"timeline"])[@"instructions"]);
+                    }
+                    NSString *bc = TEExtractBottomCursorFromInstructions(inst);
+                    if (bc.length) TEV6SaveCursorForItems(cScope, bc, TEV6ExtractTweetIDs(translated));
+                }
+            }
             out = [NSJSONSerialization dataWithJSONObject:translated options:0 error:NULL];
             status = 200;
             TE_LOG(@"%@ ok -> translated to v1.1 (id=%@)", op,
@@ -972,6 +1208,7 @@ static TEOperation TEClassify(NSURLRequest *request, NSString **subjectId) {
     if ([path hasSuffix:kPinTweetPath])   return TEOperationPinTweet;
     if ([path hasSuffix:kUnpinTweetPath]) return TEOperationUnpinTweet;
     if ([path hasSuffix:kVerifyCredentialsPath]) return TEOperationVerifyCredentials;
+    if ([path hasSuffix:kAccountSettingsPath])   return TEOperationAccountSettings;
     if ([path hasSuffix:kUsersLookupPath]) return TEOperationUsersLookup;
     if ([path hasSuffix:kBookmarkTimelinePath]) return TEOperationBookmarks;
     if ([path hasSuffix:kStatusesHomeTlPath] || [path hasSuffix:kHomeTimelinePath] ||
@@ -979,6 +1216,15 @@ static TEOperation TEClassify(NSURLRequest *request, NSString **subjectId) {
         return TEOperationHomeTimeline;
     if ([path hasSuffix:kStatusesMentionsTlPath])
         return TEOperationNotifications;
+    if (gTEIsV6 && [path hasSuffix:kActivityAboutMePath])
+        return TEOperationActivityAboutMe;
+    if (gTEIsV6 && [path hasSuffix:kHelpConfigPath])
+        return TEOperationHelpConfig;
+    if ([path hasSuffix:kStatusesMediaTlPath]) {
+        NSDictionary *q = TEParseQuery(request.URL);
+        if (subjectId) *subjectId = q[@"user_id"] ?: q[@"id"] ?: q[@"screen_name"];
+        return TEOperationUserMedia;
+    }
     if ([path hasSuffix:kSearchAdaptivePath] || [path hasSuffix:kSearchTweetsPath] ||
         [path hasSuffix:kSearchUniversalPath])
         return TEOperationSearch;
@@ -1182,10 +1428,33 @@ static NSMutableURLRequest *TEBuildRewrite(NSURLRequest *request, NSData *formBo
     NSMutableDictionary *form = [TEParseQuery(request.URL) mutableCopy];
     [form addEntriesFromDictionary:TEParseForm(formBody)];
 
+    // Static /1.1/help/configuration.json (retired HTTP 410 on X) for v6.
+    if (op == TEOperationHelpConfig) {
+        NSDictionary *cfg = @{
+            @"short_url_length": @23,
+            @"short_url_length_https": @23,
+            @"photo_size_limit": @5242880,
+            @"max_media_per_upload": @4,
+            @"characters_reserved_per_media": @24,
+            @"dm_text_character_limit": @10000,
+            @"non_username_paths": @[],
+            @"photo_sizes": @{
+                @"thumb":  @{ @"w": @150,  @"h": @150,  @"resize": @"crop" },
+                @"small":  @{ @"w": @340,  @"h": @480,  @"resize": @"fit" },
+                @"medium": @{ @"w": @600,  @"h": @1200, @"resize": @"fit" },
+                @"large":  @{ @"w": @1024, @"h": @2048, @"resize": @"fit" },
+            },
+        };
+        NSMutableURLRequest *req = [request mutableCopy];
+        [req setValue:TEStashContext(@{ @"op": @"StaticJSON", @"staticJSON": cfg, @"staticStatus": @200 })
+            forHTTPHeaderField:kTEBodyHeader];
+        return req;
+    }
+
     // --- 1. Legacy Login (/auth/1/xauth_password.json) -> Web-Session Login Emulation ---
     if (op == TEOperationXAuthLogin) {
         TE_LOG(@"intercepted legacy login /auth/1/xauth_password.json");
-        NSString *uInput = form[@"x_auth_username"] ?: @"";
+        NSString *uInput = form[@"x_auth_username"] ?: form[@"x_auth_identifier"] ?: @"";
         NSString *pInput = form[@"x_auth_password"] ?: @"";
         NSString *authToken = nil, *ct0 = nil;
         if (!TEParseAuthTokenInput(pInput, &authToken, &ct0) &&
@@ -1281,8 +1550,42 @@ static NSMutableURLRequest *TEBuildRewrite(NSURLRequest *request, NSData *formBo
         }
     }
 
+    // /1.1/activity/about_me.json -> /2/notifications/all.json (translated to v1.1 activity array).
+    if (op == TEOperationActivityAboutMe && webSession) {
+        NSString *scope = [NSString stringWithFormat:@"%@|activity", accountId ?: @"default"];
+        NSMutableString *urlStr = [NSMutableString stringWithString:
+            @"https://x.com/i/api/2/notifications/all.json?include_entities=true&include_user_entities=true"
+            @"&tweet_mode=extended&include_ext_alt_text=true&count=40&cards_platform=Web-12"
+            @"&include_cards=1&skip_status=1&include_quote_count=true&include_reply_count=1"];
+        NSString *maxId = form[@"max_id"];
+        if (TEIsDecimalID(maxId)) {
+            NSString *mapped = TEV6LookupCursor(scope, maxId);
+            if (!mapped.length) {
+                NSMutableURLRequest *emptyReq = [request mutableCopy];
+                [emptyReq setValue:TEStashContext(@{ @"op": @"StaticJSON", @"staticJSON": @[], @"staticStatus": @200 })
+                    forHTTPHeaderField:kTEBodyHeader];
+                return emptyReq;
+            }
+            [urlStr appendFormat:@"&cursor=%@", TEPctEncode(mapped)];
+        }
+        NSMutableURLRequest *req = [request mutableCopy];
+        req.URL = [NSURL URLWithString:urlStr];
+        req.HTTPMethod = @"GET";
+        req.HTTPBody = nil;
+        [req setValue:@"application/json" forHTTPHeaderField:@"accept"];
+        TEApplyWebSessionToRequest(req, webSession[@"auth_token"], webSession[@"ct0"]);
+        [req setValue:TEStashContext(@{
+            @"op": @"ActivityAboutMe",
+            @"accountId": accountId ?: @"default",
+            @"webSession": webSession,
+            @"cursorScope": scope,
+        }) forHTTPHeaderField:kTEBodyHeader];
+        TE_LOG(@"rewrote -> ActivityAboutMe (/2/notifications/all.json)");
+        return req;
+    }
+
     NSString *screenName = form[@"screen_name"];
-    if ((op == TEOperationUserTimeline || op == TEOperationUserLikes) &&
+    if ((op == TEOperationUserTimeline || op == TEOperationUserMedia || op == TEOperationUserLikes) &&
         !TEIsDecimalID(subjectId) && screenName.length) {
         NSString *name = [screenName hasPrefix:@"@"] ? [screenName substringFromIndex:1] : screenName;
         NSMutableURLRequest *lookup = TEBuildGraphQLGet(@"UserByScreenName",
@@ -1316,8 +1619,25 @@ static NSMutableURLRequest *TEBuildRewrite(NSURLRequest *request, NSData *formBo
         NSString *contextId = subjectId ?: @"";
         BOOL asArray = NO;
         BOOL v11Search = NO;
+        BOOL universalSearch = NO;
+        BOOL v11Timeline = NO;
         NSMutableURLRequest *built = nil;
         NSString *cursor = form[@"cursor"];
+        NSString *cursorScope = nil;
+        NSString *maxIdParam = form[@"max_id"];
+        if (gTEIsV6 && !cursor.length && TEIsDecimalID(maxIdParam)) {
+            NSString *tmpScope = nil;
+            if (op == TEOperationHomeTimeline) {
+                tmpScope = [NSString stringWithFormat:@"%@|home", accountId ?: @"default"];
+            } else if (op == TEOperationUserTimeline) {
+                tmpScope = [NSString stringWithFormat:@"%@|user|%@", accountId ?: @"default", TEIsDecimalID(subjectId) ? subjectId : (accountId ?: @"")];
+            } else if (op == TEOperationUserMedia) {
+                tmpScope = [NSString stringWithFormat:@"%@|media|%@", accountId ?: @"default", TEIsDecimalID(subjectId) ? subjectId : (accountId ?: @"")];
+            } else if (op == TEOperationUserLikes) {
+                tmpScope = [NSString stringWithFormat:@"%@|likes|%@", accountId ?: @"default", TEIsDecimalID(subjectId) ? subjectId : (accountId ?: @"")];
+            }
+            if (tmpScope.length) cursor = TEV6LookupCursor(tmpScope, maxIdParam);
+        }
         NSInteger reqCount = [form[@"count"] integerValue];
         if (reqCount <= 0) reqCount = 20;
         if (reqCount > 40) reqCount = 40;
@@ -1329,6 +1649,7 @@ static NSMutableURLRequest *TEBuildRewrite(NSURLRequest *request, NSData *formBo
             built = TEBuildShowRequest(subjectId, token, tokenSecret, webSession, prefs);
         } else if (op == TEOperationConversation) {
             if (!subjectId.length) return nil;
+            asArray = [request.URL.path hasSuffix:kConversationShowPath];
             operation = @"TweetDetail";
             NSString *qid = TEQueryIdForKey(prefs, @"tweet_detail_query_id", kQueryIdTweetDetail);
             NSMutableDictionary *vars = [@{
@@ -1390,6 +1711,8 @@ static NSMutableURLRequest *TEBuildRewrite(NSURLRequest *request, NSData *formBo
             if (!uid.length) return nil;
             contextId = uid;
             asArray = [request.URL.path hasSuffix:kStatusesUserTlPath];
+            v11Timeline = [request.URL.path rangeOfString:@"/1.1/timeline/"].location != NSNotFound;
+            cursorScope = [NSString stringWithFormat:@"%@|user|%@", accountId ?: @"default", uid];
             BOOL withReplies = [form[@"include_tweet_replies"] isEqualToString:@"1"] ||
                                [form[@"include_tweet_replies"] isEqualToString:@"true"];
             NSString *qid;
@@ -1420,6 +1743,8 @@ static NSMutableURLRequest *TEBuildRewrite(NSURLRequest *request, NSData *formBo
             NSString *uid = TEIsDecimalID(subjectId) ? subjectId : accountId;
             if (!uid.length) return nil;
             contextId = uid;
+            asArray = [request.URL.path hasSuffix:kStatusesMediaTlPath];
+            cursorScope = [NSString stringWithFormat:@"%@|media|%@", accountId ?: @"default", uid];
             operation = @"UserMedia";
             NSString *qid = TEQueryIdForKey(prefs, @"user_media_query_id", kQueryIdUserMedia);
             NSMutableDictionary *vars = [@{
@@ -1438,6 +1763,7 @@ static NSMutableURLRequest *TEBuildRewrite(NSURLRequest *request, NSData *formBo
             if (!uid.length) return nil;
             contextId = uid;
             asArray = [request.URL.path hasSuffix:kFavoritesListPath];
+            cursorScope = [NSString stringWithFormat:@"%@|likes|%@", accountId ?: @"default", uid];
             operation = @"Likes";
             NSString *qid = TEQueryIdForKey(prefs, @"likes_query_id", kQueryIdLikes);
             NSMutableDictionary *vars = [@{
@@ -1456,6 +1782,7 @@ static NSMutableURLRequest *TEBuildRewrite(NSURLRequest *request, NSData *formBo
             if (!rawQ.length) return nil;
             contextId = rawQ;
             v11Search = [request.URL.path hasSuffix:kSearchTweetsPath];
+            universalSearch = [request.URL.path hasSuffix:kSearchUniversalPath];
             NSString *rawFilter = form[@"tweet_search_mode"] ?: form[@"result_type"] ?: form[@"f"] ?: @"";
             NSString *filter = [rawFilter isKindOfClass:[NSString class]] ? rawFilter.lowercaseString : @"";
             NSString *product = @"Top";
@@ -1493,6 +1820,8 @@ static NSMutableURLRequest *TEBuildRewrite(NSURLRequest *request, NSData *formBo
                 featuresStr, kTEFullFieldTogglesJSON, token, tokenSecret, webSession);
         } else if (op == TEOperationHomeTimeline) {
             asArray = [request.URL.path hasSuffix:kStatusesHomeTlPath];
+            v11Timeline = [request.URL.path rangeOfString:@"/1.1/timeline/"].location != NSNotFound;
+            cursorScope = [NSString stringWithFormat:@"%@|home", accountId ?: @"default"];
             BOOL isLatest = asArray || [request.URL.path hasSuffix:kHomeLatestTimelinePath];
             operation = isLatest ? @"HomeLatestTimeline" : @"HomeTimeline";
             NSString *qid = isLatest
@@ -1545,9 +1874,12 @@ static NSMutableURLRequest *TEBuildRewrite(NSURLRequest *request, NSData *formBo
             @"id": contextId ?: @"",
             @"asArray": @(asArray),
             @"v11Search": @(v11Search),
+            @"universalSearch": @(universalSearch),
+            @"v11Timeline": @(v11Timeline),
         } mutableCopy];
         if (webSession) ctx[@"webSession"] = webSession;
         if (accountId) ctx[@"accountId"] = accountId;
+        if (cursorScope.length) ctx[@"cursorScope"] = cursorScope;
 
         [req setValue:TEStashContext(ctx) forHTTPHeaderField:kTEBodyHeader];
         TE_LOG(@"rewrote -> %@ (id=%@)", ctx[@"op"], contextId);
@@ -1604,10 +1936,18 @@ static NSMutableURLRequest *TEBuildRewrite(NSURLRequest *request, NSData *formBo
     } else if (op == TEOperationDeleteTweet) {
         NSString *targetId = subjectId.length ? subjectId : form[@"id"];
         if (!targetId.length) return nil;
-        operation = @"DeleteTweet";
-        queryId = TEQueryIdForKey(prefs, @"delete_query_id", kQueryIdDeleteTweet);
-        payload[@"variables"] = @{ @"tweet_id": targetId, @"dark_request": @NO };
-        contextId = targetId;
+        NSString *rtSource = gTEIsV6 ? TEV6LookupRetweetSource(targetId) : nil;
+        if (rtSource.length) {
+            operation = @"DeleteRetweet";
+            queryId = TEQueryIdForKey(prefs, @"unretweet_query_id", kQueryIdUnretweet);
+            payload[@"variables"] = @{ @"source_tweet_id": rtSource, @"dark_request": @NO };
+            contextId = rtSource;
+        } else {
+            operation = @"DeleteTweet";
+            queryId = TEQueryIdForKey(prefs, @"delete_query_id", kQueryIdDeleteTweet);
+            payload[@"variables"] = @{ @"tweet_id": targetId, @"dark_request": @NO };
+            contextId = targetId;
+        }
     } else if (op == TEOperationBookmarkAdd || op == TEOperationBookmarkRemove) {
         NSString *targetId = form[@"tweet_id"] ?: form[@"id"] ?: subjectId;
         if (!targetId.length) return nil;
@@ -1746,7 +2086,7 @@ static TECompletion TEWrapCompletion(TECompletion ch) {
 + (NSURLSession *)sessionWithConfiguration:(NSURLSessionConfiguration *)configuration
                                   delegate:(id)delegate
                              delegateQueue:(NSOperationQueue *)queue {
-    TEInstallProtocol(configuration);
+    if (gTEActive) TEInstallProtocol(configuration);
     NSURLSession *session = %orig;
 #if TE_DIAG
     TE_DBG(@"session create: id=%@ class=%@",
@@ -1756,7 +2096,7 @@ static TECompletion TEWrapCompletion(TECompletion ch) {
 }
 
 + (NSURLSession *)sessionWithConfiguration:(NSURLSessionConfiguration *)configuration {
-    TEInstallProtocol(configuration);
+    if (gTEActive) TEInstallProtocol(configuration);
     NSURLSession *session = %orig;
 #if TE_DIAG
     TE_DBG(@"session create(cfg): id=%@ class=%@",
@@ -1767,6 +2107,9 @@ static TECompletion TEWrapCompletion(TECompletion ch) {
 
 - (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request
                             completionHandler:(TECompletion)ch {
+    if (!gTEActive || [request valueForHTTPHeaderField:kTEInternalHeader] != nil) return %orig;
+    if (gTEIsV6 && TEIsTwitterHost(request.URL.host))
+        TE_DBG(@"v6 dataTask+ch %@ %@", request.HTTPMethod ?: @"GET", request.URL.path ?: @"/");
     TETraceRequest(@"dataTask+ch", request);
     NSMutableURLRequest *rw = TEBuildRewrite(request, request.HTTPBody);
     if (rw) return %orig(rw, TEWrapCompletion(ch));
@@ -1774,6 +2117,9 @@ static TECompletion TEWrapCompletion(TECompletion ch) {
 }
 
 - (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request {
+    if (!gTEActive || [request valueForHTTPHeaderField:kTEInternalHeader] != nil) return %orig;
+    if (gTEIsV6 && TEIsTwitterHost(request.URL.host))
+        TE_DBG(@"v6 dataTask %@ %@", request.HTTPMethod ?: @"GET", request.URL.path ?: @"/");
     TETraceRequest(@"dataTask", request);
     NSMutableURLRequest *rw = TEBuildRewrite(request, request.HTTPBody);
     if (rw) return %orig(rw);
@@ -1782,6 +2128,9 @@ static TECompletion TEWrapCompletion(TECompletion ch) {
 
 - (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)request
                                          fromData:(NSData *)bodyData {
+    if (!gTEActive || [request valueForHTTPHeaderField:kTEInternalHeader] != nil) return %orig;
+    if (gTEIsV6 && TEIsTwitterHost(request.URL.host))
+        TE_DBG(@"v6 uploadTask+data %@ %@", request.HTTPMethod ?: @"POST", request.URL.path ?: @"/");
     TETraceRequest(@"uploadTask+data", request);
     NSMutableURLRequest *rw = TEBuildRewrite(request, bodyData);
     if (rw) {
@@ -1794,6 +2143,9 @@ static TECompletion TEWrapCompletion(TECompletion ch) {
 - (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)request
                                          fromData:(NSData *)bodyData
                                 completionHandler:(TECompletion)ch {
+    if (!gTEActive || [request valueForHTTPHeaderField:kTEInternalHeader] != nil) return %orig;
+    if (gTEIsV6 && TEIsTwitterHost(request.URL.host))
+        TE_DBG(@"v6 uploadTask+data+ch %@ %@", request.HTTPMethod ?: @"POST", request.URL.path ?: @"/");
     TETraceRequest(@"uploadTask+data+ch", request);
     NSMutableURLRequest *rw = TEBuildRewrite(request, bodyData);
     if (rw) return %orig(rw, rw.HTTPBody ?: [NSData data], TEWrapCompletion(ch));
@@ -1802,6 +2154,7 @@ static TECompletion TEWrapCompletion(TECompletion ch) {
 
 - (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)request
                                          fromFile:(NSURL *)fileURL {
+    if (!gTEActive || [request valueForHTTPHeaderField:kTEInternalHeader] != nil) return %orig;
     TETraceRequest(@"uploadTask+file", request);
     if (!TEIsInterceptedRequest(request)) return %orig;
     NSMutableURLRequest *rw = TEBuildRewrite(request,
@@ -1818,6 +2171,7 @@ static TECompletion TEWrapCompletion(TECompletion ch) {
 - (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)request
                                          fromFile:(NSURL *)fileURL
                                 completionHandler:(TECompletion)ch {
+    if (!gTEActive || [request valueForHTTPHeaderField:kTEInternalHeader] != nil) return %orig;
     TETraceRequest(@"uploadTask+file+ch", request);
     if (!TEIsInterceptedRequest(request)) return %orig;
     NSMutableURLRequest *rw = TEBuildRewrite(request,
@@ -1838,6 +2192,7 @@ static TECompletion TEWrapCompletion(TECompletion ch) {
 
 - (NSInteger)statusCode {
     NSInteger status = %orig;
+    if (!gTEActive) return status;
 #if TE_LOGIN_DIAG
     static char traced;
     if (!objc_getAssociatedObject(self, &traced)) {
@@ -1942,31 +2297,99 @@ static NSString *TEUrtBucketOverride(NSString *key, NSString *value) {
     return bucket;
 }
 
+static BOOL (*TEOrigPinnedChainV6Cls)(id, SEL, SecTrustRef);
+static BOOL TEPinnedChainV6Cls(id self, SEL _cmd, SecTrustRef trust) {
+    id enabled = TELoadPrefs(NULL)[@"enabled"];
+    if ([enabled respondsToSelector:@selector(boolValue)] && ![enabled boolValue]) {
+        return TEOrigPinnedChainV6Cls ? TEOrigPinnedChainV6Cls(self, _cmd, trust) : YES;
+    }
+    return YES;
+}
+static BOOL (*TEOrigPinnedChainV6Inst)(id, SEL, SecTrustRef);
+static BOOL TEPinnedChainV6Inst(id self, SEL _cmd, SecTrustRef trust) {
+    id enabled = TELoadPrefs(NULL)[@"enabled"];
+    if ([enabled respondsToSelector:@selector(boolValue)] && ![enabled boolValue]) {
+        return TEOrigPinnedChainV6Inst ? TEOrigPinnedChainV6Inst(self, _cmd, trust) : YES;
+    }
+    return YES;
+}
+static BOOL TEDisableSPDYBool(id self, SEL _cmd) { return NO; }
+static void TEDisableSPDYVoid(id self, SEL _cmd) {}
+static void TEDisableSPDYVoidArg(id self, SEL _cmd, id arg) {}
+
+static void TEInstallV6Hooks(void) {
+    // TLS pinning bypass for v6 (class method on 6.13.6, handle instance too for safety).
+    SEL pinSel = sel_registerName("_isPinnedCertificateChain:");
+    for (NSString *clsName in @[ @"TFNTwitterTLSTrustEvaluator", @"TNLTLSTrustEvaluator" ]) {
+        Class cls = objc_lookUpClass(clsName.UTF8String);
+        if (!cls) continue;
+        Class meta = object_getClass(cls);
+        if (meta && class_getInstanceMethod(meta, pinSel)) {
+            MSHookMessageEx(meta, pinSel, (IMP)TEPinnedChainV6Cls, (IMP *)&TEOrigPinnedChainV6Cls);
+            TE_LOG(@"v6 hooked +[%@ _isPinnedCertificateChain:]", clsName);
+        }
+        if (class_getInstanceMethod(cls, pinSel)) {
+            MSHookMessageEx(cls, pinSel, (IMP)TEPinnedChainV6Inst, (IMP *)&TEOrigPinnedChainV6Inst);
+            TE_LOG(@"v6 hooked -[%@ _isPinnedCertificateChain:]", clsName);
+        }
+    }
+    if (!gTEIsV6) return;
+    // Disable CocoaSPDY on v6 so requests flow through NSURLConnection / NSURLProtocol.
+    Class spdy = objc_lookUpClass("T1SPDYConfigurationChangeListener");
+    if (spdy) {
+        SEL sShould = sel_registerName("_shouldEnableSPDY");
+        if (class_getInstanceMethod(spdy, sShould)) {
+            MSHookMessageEx(spdy, sShould, (IMP)TEDisableSPDYBool, NULL);
+        }
+        SEL sEnabled = sel_registerName("spdyEnabled");
+        if (class_getInstanceMethod(spdy, sEnabled)) {
+            MSHookMessageEx(spdy, sEnabled, (IMP)TEDisableSPDYBool, NULL);
+        }
+        SEL sEnable = sel_registerName("_enableSPDY");
+        if (class_getInstanceMethod(spdy, sEnable)) {
+            MSHookMessageEx(spdy, sEnable, (IMP)TEDisableSPDYVoid, NULL);
+        }
+        SEL sEnableAcct = sel_registerName("_enableSPDYWithAccount:");
+        if (class_getInstanceMethod(spdy, sEnableAcct)) {
+            MSHookMessageEx(spdy, sEnableAcct, (IMP)TEDisableSPDYVoidArg, NULL);
+        }
+        TE_LOG(@"v6 disabled CocoaSPDY on T1SPDYConfigurationChangeListener");
+    }
+    [NSURLProtocol registerClass:[TETweetProtocol class]];
+    TE_LOG(@"v6 registered TETweetProtocol globally for NSURLConnection");
+}
+
 %hook TFSFeatureSwitches
 
 - (BOOL)boolForKey:(NSString *)key {
     BOOL value = %orig;
-    return TEApplyUrtOverride(key, value);
+    return gTEActive ? TEApplyUrtOverride(key, value) : value;
 }
 
 - (BOOL)boolForName:(NSString *)name {
     BOOL value = %orig;
-    return TEApplyUrtOverride(name, value);
+    return gTEActive ? TEApplyUrtOverride(name, value) : value;
 }
 
 - (NSString *)stringForKey:(NSString *)key {
     NSString *value = %orig;
-    return TEUrtBucketOverride(key, value);
+    return gTEActive ? TEUrtBucketOverride(key, value) : value;
 }
 
 - (NSString *)stringForName:(NSString *)name {
     NSString *value = %orig;
-    return TEUrtBucketOverride(name, value);
+    return gTEActive ? TEUrtBucketOverride(name, value) : value;
 }
 
 %end
 
 %ctor {
+    NSInteger major = TEAppMajorVersion();
+    gTEActive = (major >= 6);
+    gTEIsV6 = (major == 6);
+    if (!gTEActive) {
+        return;
+    }
     NSString *prefsError = nil;
     NSDictionary *prefs = TELoadPrefs(&prefsError);
 #if TE_LOGIN_DIAG
@@ -1989,12 +2412,14 @@ static NSString *TEUrtBucketOverride(NSString *key, NSString *value) {
             exit(0);
         });
 
+    TEInstallV6Hooks();
+
     id override = prefs[@"token_secret"];
     BOOL hasOverride = [override isKindOfClass:[NSString class]]
         && [override length] > 0;
     gTEHasWebSession = (TEReadWebSession(@"default") != nil);
-    TE_LOG(@"loaded v1.0.2; rewrite active (debug=%d, secret=%@, webSession=%d)",
-        (int)gTEDebug,
+    TE_LOG(@"loaded v1.1.0; rewrite active (app=%ld, v6=%d, debug=%d, secret=%@, webSession=%d)",
+        (long)major, (int)gTEIsV6, (int)gTEDebug,
         hasOverride ? @"prefs override" : @"keychain",
         (int)gTEHasWebSession);
     TE_DBG(@"container = %@", NSHomeDirectory());

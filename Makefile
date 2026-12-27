@@ -1,5 +1,7 @@
-# iPod5,1 / iOS 9.3.5 is 32-bit only -> armv7. arm64 kept for other 64-bit iOS9 devices.
-TARGET := iphone:clang:10.3:9.0
+# Support iOS 8+ (armv7 for iPod5,1 / arm64 for iPhone 6 and newer).
+# Using 11.4 SDK for TweetEnabler avoids missing memcmp/memcpy/memset in some 10.3 SDK builds.
+# Legacy5/Makefile retains its own TARGET = iphone:clang:9.3:5.0.
+TARGET := iphone:clang:11.4:8.0
 ARCHS := armv7 arm64
 # Some SDKs carry a private WebKit stub that would hide the public framework.
 TARGET_PRIVATE_FRAMEWORK_INCLUDE_PATH = $(ISYSROOT)/System/Library/Frameworks

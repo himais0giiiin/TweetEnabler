@@ -273,7 +273,10 @@ static NSString *TEFetchPublicHTTP11(NSURL *url) {
             [bootstrap stringByReplacingOccurrencesOfString:@"</script" withString:@"<\\/script"]];
     self.publicKey = key;
     WKWebViewConfiguration *config = [WKWebViewConfiguration new];
-    config.websiteDataStore = [WKWebsiteDataStore nonPersistentDataStore];
+    Class dataStoreClass = objc_lookUpClass("WKWebsiteDataStore");
+    if (dataStoreClass && [dataStoreClass respondsToSelector:@selector(nonPersistentDataStore)]) {
+        config.websiteDataStore = [dataStoreClass nonPersistentDataStore];
+    }
     config.processPool = [WKProcessPool new];
     [config.userContentController addScriptMessageHandler:self name:@"teHeaderBootstrap"];
     WKWebView *view = [[WKWebView alloc] initWithFrame:CGRectMake(0, 0, 1, 1) configuration:config];

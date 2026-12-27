@@ -9,37 +9,49 @@
       "views": [
         {
           "class": "DepictionMarkdownView",
-          "markdown": "TweetEnabler **v1.0.2** gets **Twitter for iPhone 7.29.1** (iOS 9+) and **5.0.x** (iOS 5-8, tested on 5.0.3) working again on modern X (formerly Twitter). It intercepts the app's network requests, routes them to the current GraphQL API or still-working REST endpoints, and converts responses back to formats the legacy clients understand. The app binary itself is untouched.\n\n**What's new in v1.0.2:** Respects the app/device language for `x-twitter-client-language` and account settings instead of hardcoding Japanese (fixes Japanese text appearing in Notifications on non-Japanese devices), and adds English fallbacks for compatibility messages. (v1.0.1 fixed the iOS 9.3.5 startup crash caused by HTTP/2 103 Early Hints and switched iOS 9 header initialization to native computation.)\n\nBoth `TweetEnabler.dylib` (iOS 9+, armv7 / arm64) and `TweetEnablerLegacy.dylib` (iOS 5-8, armv7) ship in one `.deb`; only the module matching your iOS version loads. No Settings panel or PreferenceLoader is needed; install it, force-quit Twitter, and relaunch.\n\n**Note for Twitter 5.0.3 (iOS 5-6):** Install a separate TLS 1.2 tweak (tested with STBridge on iPhone 5 and TLSFix on iPhone 4S). iOS 5, 7, and 8 are build-tested only."
+          "markdown": "TweetEnabler **v1.1.0** gets **Twitter for iPhone 7.29.1** (iOS 9+), **6.x** (iOS 8+, tested on 6.13.6), **5.0.x** (iOS 5-8, tested on 5.0.3), and **Tweetbot 2.7.2** (iOS 5-8) working again on modern X (formerly Twitter). It intercepts the app's network requests, routes them to the current GraphQL API or still-working REST endpoints, and converts responses back to formats the legacy clients understand. The app binary itself is untouched.\n\n**What's new in v1.1.0:** Added **Twitter for iPhone 6.x** support (`TweetEnabler.dylib` now targets iOS 8.0+, armv7 / arm64; tested on Twitter 6.13.6). Added **Tweetbot 2.7.2** support in `TweetEnablerLegacy.dylib` (iOS 5-8, armv7) via PR #5 by **@potechilike & Muse [AI]**.\n\nBoth `TweetEnabler.dylib` (iOS 8+, armv7 / arm64) and `TweetEnablerLegacy.dylib` (iOS 5-8, armv7) ship in one `.deb`; only the module matching your iOS version loads. No Settings panel or PreferenceLoader is needed; install it, force-quit the app, and relaunch.\n\n**Note for Twitter 5.0.3 / Tweetbot 2.7.2 (iOS 5-6):** Install a separate TLS 1.2 tweak (tested with STBridge on iPhone 5, TLSFix on iPhone 4S, and Secure Bridge for Tweetbot). iOS 5, 7, and 8 are build-tested only."
         },
         { "class": "DepictionSeparatorView" },
         { "class": "DepictionHeaderView", "title": "Signing in" },
         {
           "class": "DepictionMarkdownView",
-          "markdown": "Sign in using a web `auth_token` cookie from `x.com` (works on both 7.29.1 and 5.0.3): copy the 40-character `auth_token` value from browser Cookies, enter any text in the username field, and paste `auth_token` into the password field. On 5.0.3, the Twitter account in iOS Settings is not used."
+          "markdown": "Sign in using a web `auth_token` cookie from `x.com` (works on Twitter 7.29.1, 6.x, and 5.0.3): copy the 40-character `auth_token` value from browser Cookies, enter any text in the username field, and paste `auth_token` into the password field. On 5.0.3, the Twitter account in iOS Settings is not used. On Tweetbot 2.7.2, enter `auth_token` into the form shown on `/oauth/authorize`."
         },
         { "class": "DepictionSeparatorView" },
-        { "class": "DepictionHeaderView", "title": "What works — Twitter 7.29.1 (v1.0.2)" },
+        { "class": "DepictionHeaderView", "title": "What works — Twitter 7.29.1 (v1.1.0)" },
         {
           "class": "DepictionMarkdownView",
           "markdown": "- Sign-in and multiple accounts\n- Home timeline (For You and Latest) and Notifications tab\n- Tweets (text, images, quote tweets), replies, retweets (and unretweeting), long-form tweets, deleting tweets, likes/unlikes, tweet detail and conversation threads\n- Viewing and editing profiles (bio, avatar, header) and all profile tabs (Tweets, Tweets & Replies, Media, Likes)\n- Search (Top, Latest, People, Photos, Videos) and trends\n- Lists (tweets, members, paging) and Bookmarks (paging)\n- Direct Messages, polls (create, view, vote), link cards, and translation\n- Inline image fix (`pic.x.com` to `pic.twitter.com`) and share sheet copy author profile URL"
         },
         { "class": "DepictionSeparatorView" },
-        { "class": "DepictionHeaderView", "title": "What works — Twitter 5.0.3 / iOS 5-8 (v1.0.2)" },
+        { "class": "DepictionHeaderView", "title": "What works — Twitter 6.x / iOS 8+ (v1.1.0)" },
+        {
+          "class": "DepictionMarkdownView",
+          "markdown": "Tested on Twitter 6.13.6 (iPod touch 5G, iOS 9.3.5).\n\n- Sign-in, home timeline with paging, notifications (activity), and search\n- Profiles and media tab, tweet detail and conversation threads, and Direct Messages\n- Posting tweets, likes, and retweets (including unretweeting)"
+        },
+        { "class": "DepictionSeparatorView" },
+        { "class": "DepictionHeaderView", "title": "What works — Twitter 5.0.3 / iOS 5-8 (v1.1.0)" },
         {
           "class": "DepictionMarkdownView",
           "markdown": "On-device Twitter API v1 handling with no relay server required.\n\n- Sign-in, home timeline, and profiles\n- Tweets, replies, and tweets with an image\n- List of users who retweeted\n- Search, stories, and suggested users\n- Lists\n- Reading and sending Direct Messages\n- Link cards and push notifications"
         },
         { "class": "DepictionSeparatorView" },
+        { "class": "DepictionHeaderView", "title": "What works — Tweetbot 2.7.2 / iOS 5-8 (v1.1.0)" },
+        {
+          "class": "DepictionMarkdownView",
+          "markdown": "Added in PR #5 by **@potechilike & Muse [AI]** inside `TweetEnablerLegacy.dylib`.\n\n- OAuth-page `auth_token` login\n- Home timeline, posting, likes, retweets, replies, and quote tweets (`attachment_url`)\n- Direct Messages, search, lists, profiles, and conversations (ancestor chain)"
+        },
+        { "class": "DepictionSeparatorView" },
         { "class": "DepictionHeaderView", "title": "Known limitations" },
         {
           "class": "DepictionMarkdownView",
-          "markdown": "- **7.29.1:** News/Broadcasts search tabs are approximated via link/broadcast search; photo + quote tweets may prefer the photo; video play counts are not shown; timelines may load slowly or stutter.\n- **5.0.3:** Multi-image tweets show only the first image; new DMs appear after reopening the app; stories are built from trends and image search; drafts do not sync across devices."
+          "markdown": "- **7.29.1:** News/Broadcasts search tabs are approximated via link/broadcast search; photo + quote tweets may prefer the photo; video play counts are not shown; timelines may load slowly or stutter.\n- **6.x:** Real iOS 8 and `arm64` hardware are untested; 7.29.1-only UI fix hooks are disabled.\n- **5.0.3:** Multi-image tweets show only the first image; new DMs appear after reopening the app; stories are built from trends and image search; drafts do not sync across devices.\n- **Tweetbot 2.7.2:** Conversations show the ancestor chain only; push notifications and streaming are not supported."
         },
         { "class": "DepictionSeparatorView" },
         { "class": "DepictionHeaderView", "title": "Special Thanks" },
         {
           "class": "DepictionMarkdownView",
-          "markdown": "- **@shima0625** — TweetEnabler+ and PR #3 (7.29.1 compatibility layer, iOS 5-8 Twitter 5.0.x support, and device regression tests)\n- **@Preloading** — TwitterAPIBridge (reference for API v1 endpoints and response shapes)\n- **@vladkens** — twscrape (reference for bookmark entry and cursor parsing)"
+          "markdown": "- **@potechilike & Muse [AI]** — PR #5 (Tweetbot 2.7.2 support in `Legacy5`)\n- **@shima0625** — TweetEnabler+ and PR #3 (7.29.1 compatibility layer, iOS 5-8 Twitter 5.0.x support, and device regression tests)\n- **@Preloading** — TwitterAPIBridge (reference for API v1 endpoints and response shapes)\n- **@vladkens** — twscrape (reference for bookmark entry and cursor parsing)"
         },
         { "class": "DepictionSeparatorView" },
         {
@@ -56,37 +68,49 @@
       "views": [
         {
           "class": "DepictionMarkdownView",
-          "markdown": "TweetEnabler **v1.0.2** は、**Twitter for iPhone 7.29.1**（iOS 9 以降）と **5.0.x**（iOS 5〜8、5.0.3 で確認）を現在の X（旧 Twitter）で再び使えるようにする Tweak です。アプリ本体は書き換えずに通信を横取りし、現行の GraphQL API や稼働中の REST API に載せ替えて応答を変換します。\n\n**v1.0.2 の修正:** `x-twitter-client-language` ヘッダとアカウント設定で日本語が固定されていた問題を修正し、アプリ／端末の言語設定を反映するようにしました（日本語以外の環境で通知に日本語が混ざる不具合を解消）。あわせて互換処理のエラー・案内文言に英語フォールバックを追加しました。（v1.0.1 では iOS 9.3.5 の HTTP/2 103 Early Hints による起動時クラッシュを修正し、ヘッダ初期化をネイティブ計算へ切り替えています。）\n\n1 つの `.deb` に `TweetEnabler.dylib`（iOS 9 以降、armv7 / arm64）と `TweetEnablerLegacy.dylib`（iOS 5〜8、armv7）の両方が入っており、iOS バージョンに合う側だけが読み込まれます。設定アプリ項目や PreferenceLoader は不要です。インストール後に Twitter を完全終了して開き直してください。\n\n**Twitter 5.0.3（iOS 5〜6）の注意:** TLS 1.2 を有効化する Tweak（iPhone 5 は STBridge、iPhone 4S は TLSFix で確認）を別途導入してください。iOS 5・7・8 はビルドまでの検証です。"
+          "markdown": "TweetEnabler **v1.1.0** は、**Twitter for iPhone 7.29.1**（iOS 9 以降）、**6.x**（iOS 8 以降、6.13.6 で確認）、**5.0.x**（iOS 5〜8、5.0.3 で確認）、および **Tweetbot 2.7.2**（iOS 5〜8）を現在の X（旧 Twitter）で再び使えるようにする Tweak です。アプリ本体は書き換えずに通信を横取りし、現行の GraphQL API や稼働中の REST API に載せ替えて応答を変換します。\n\n**v1.1.0 の変更点:** **Twitter for iPhone 6.x** に対応しました（`TweetEnabler.dylib` の対象を iOS 8.0 以降・armv7 / arm64 に拡大、Twitter 6.13.6 で確認）。また、**@potechilike & Muse [AI]** さんの PR #5 を取り込み、`TweetEnablerLegacy.dylib`（iOS 5〜8、armv7）に **Tweetbot 2.7.2** 対応を追加しました。\n\n1 つの `.deb` に `TweetEnabler.dylib`（iOS 8 以降、armv7 / arm64）と `TweetEnablerLegacy.dylib`（iOS 5〜8、armv7）の両方が入っており、iOS バージョンに合う側だけが読み込まれます。設定アプリ項目や PreferenceLoader は不要です。インストール後にアプリを完全終了して開き直してください。\n\n**Twitter 5.0.3 / Tweetbot 2.7.2（iOS 5〜6）の注意:** TLS 1.2 を有効化する Tweak（iPhone 5 は STBridge、iPhone 4S は TLSFix、Tweetbot は Secure Bridge 等で確認）を別途導入してください。iOS 5・7・8 はビルドまでの検証です。"
         },
         { "class": "DepictionSeparatorView" },
         { "class": "DepictionHeaderView", "title": "新規ログイン" },
         {
           "class": "DepictionMarkdownView",
-          "markdown": "Web 版 `x.com` の Cookie から 40 文字の `auth_token` をコピーし、ユーザー名欄に適当な文字、パスワード欄に `auth_token` を貼ってログインします（7.29.1 / 5.0.3 共通）。5.0.3 では iOS の「設定」にある Twitter アカウント連携は使用しません。"
+          "markdown": "Web 版 `x.com` の Cookie から 40 文字の `auth_token` をコピーし、ユーザー名欄に適当な文字、パスワード欄に `auth_token` を貼ってログインします（Twitter 7.29.1 / 6.x / 5.0.3 共通）。5.0.3 では iOS の「設定」にある Twitter アカウント連携は使用しません。Tweetbot 2.7.2 では `/oauth/authorize` 画面の入力欄に `auth_token` を入力します。"
         },
         { "class": "DepictionSeparatorView" },
-        { "class": "DepictionHeaderView", "title": "使える機能 — Twitter 7.29.1（v1.0.2）" },
+        { "class": "DepictionHeaderView", "title": "使える機能 — Twitter 7.29.1（v1.1.0）" },
         {
           "class": "DepictionMarkdownView",
           "markdown": "- ログインと複数アカウントの追加\n- ホームタイムライン（おすすめ、最新）と通知タブ\n- ツイート投稿（テキスト、画像付き、引用ツイート）、リプライ、リツイート（取り消し含む）、長文ツイートの全文表示、ツイート削除、いいねと取り消し、ツイート詳細と会話一覧\n- プロフィールの表示と編集（自己紹介、アイコン、ヘッダー画像）および各タブ（ツイート、ツイートと返信、メディア、いいね）\n- 検索（話題、最新、ユーザー、画像、動画）とトレンド\n- リスト（投稿、メンバー、ページ送り）とブックマーク（ページ送り）\n- DM、アンケート（作成、表示、投票）、リンクカード表示、翻訳\n- `pic.x.com` を `pic.twitter.com` に書き換えて画像を表示する修正、共有メニューからの投稿者プロフィール URL コピー"
         },
         { "class": "DepictionSeparatorView" },
-        { "class": "DepictionHeaderView", "title": "使える機能 — Twitter 5.0.3 / iOS 5〜8（v1.0.2）" },
+        { "class": "DepictionHeaderView", "title": "使える機能 — Twitter 6.x / iOS 8+（v1.1.0）" },
+        {
+          "class": "DepictionMarkdownView",
+          "markdown": "Twitter 6.13.6（iPod touch 5G、iOS 9.3.5）で確認済み。\n\n- ログイン、ホームタイムラインとページ送り、通知（アクティビティ）、検索\n- プロフィールとメディアタブ、ツイート詳細と会話一覧、DM\n- ツイート投稿、いいね、リツイート（取り消し含む）"
+        },
+        { "class": "DepictionSeparatorView" },
+        { "class": "DepictionHeaderView", "title": "使える機能 — Twitter 5.0.3 / iOS 5〜8（v1.1.0）" },
         {
           "class": "DepictionMarkdownView",
           "markdown": "アプリ内で Twitter API v1 を直接処理します。中継サーバーは使いません。\n\n- ログイン、ホーム、プロフィール（自分と他人）\n- ツイート、リプライ、画像付きツイート\n- リツイートしたユーザーの一覧\n- 検索、話題別（ストーリー）、おすすめユーザー\n- リスト\n- DM の一覧と送信\n- リンクカードの表示、プッシュ通知の受信"
         },
         { "class": "DepictionSeparatorView" },
+        { "class": "DepictionHeaderView", "title": "使える機能 — Tweetbot 2.7.2 / iOS 5〜8（v1.1.0）" },
+        {
+          "class": "DepictionMarkdownView",
+          "markdown": "**@potechilike & Muse [AI]** さんによる PR #5 で `TweetEnablerLegacy.dylib` に追加されました。\n\n- OAuth 画面での `auth_token` ログイン\n- ホームタイムライン、投稿、いいね、リツイート、リプライ、引用ツイート（`attachment_url` 対応）\n- DM、検索、リスト、プロフィール、会話表示（祖先チェーン）"
+        },
+        { "class": "DepictionSeparatorView" },
         { "class": "DepictionHeaderView", "title": "制限がある機能" },
         {
           "class": "DepictionMarkdownView",
-          "markdown": "- **7.29.1:** ニュースとライブ放送の検索タブはリンク付きや放送 URL を含む投稿の検索で代用。写真と引用元の両方がある投稿では写真を優先することがあります。動画の再生回数は表示されず、タイムラインの読み込みやスクロールが重くなることがあります。\n- **5.0.3:** 複数枚の画像があるツイートは 1 枚目のみ表示。DM の新着はアプリを開き直すと表示。話題別（ストーリー）はトレンドと画像検索から作成し、下書きは他端末と同期されません。"
+          "markdown": "- **7.29.1:** ニュースとライブ放送の検索タブはリンク付きや放送 URL を含む投稿の検索で代用。写真と引用元の両方がある投稿では写真を優先することがあります。動画の再生回数は表示されず、タイムラインの読み込みやスクロールが重くなることがあります。\n- **6.x:** iOS 8 実機および `arm64` 端末での動作は未確認。7.29.1 専用の UI 補正フックは無効になります。\n- **5.0.3:** 複数枚の画像があるツイートは 1 枚目のみ表示。DM の新着はアプリを開き直すと表示。話題別（ストーリー）はトレンドと画像検索から作成し、下書きは他端末と同期されません。\n- **Tweetbot 2.7.2:** 会話表示は祖先チェーンのみ（アプリ仕様）。プッシュ通知とストリーミングは非対応です。"
         },
         { "class": "DepictionSeparatorView" },
         { "class": "DepictionHeaderView", "title": "Special Thanks" },
         {
           "class": "DepictionMarkdownView",
-          "markdown": "- **@shima0625** — TweetEnabler+ および PR #3（7.29.1 互換性改善、iOS 5〜8 の Twitter 5.0.x 対応、実機向け回帰テスト基盤）\n- **@Preloading** — TwitterAPIBridge（API v1 エンドポイントと応答形式の参考元）\n- **@vladkens** — twscrape（ブックマークのエントリ・カーソル解析の参考元）"
+          "markdown": "- **@potechilike & Muse [AI]** — PR #5（`Legacy5` での Tweetbot 2.7.2 対応）\n- **@shima0625** — TweetEnabler+ および PR #3（7.29.1 互換性改善、iOS 5〜8 の Twitter 5.0.x 対応、実機向け回帰テスト基盤）\n- **@Preloading** — TwitterAPIBridge（API v1 エンドポイントと応答形式の参考元）\n- **@vladkens** — twscrape（ブックマークのエントリ・カーソル解析の参考元）"
         }
       ]
     },
@@ -94,10 +118,10 @@
       "class": "DepictionStackView",
       "tabname": "Info",
       "views": [
-        { "class": "DepictionTableTextView", "title": "Version", "text": "1.0.2" },
-        { "class": "DepictionTableTextView", "title": "App", "text": "Twitter for iPhone 7.29.1 (iOS 9+) / 5.0.x (iOS 5-8)" },
-        { "class": "DepictionTableTextView", "title": "OS", "text": "iOS 5-8 (armv7) / iOS 9+ (armv7 / arm64)" },
-        { "class": "DepictionTableTextView", "title": "Tested on", "text": "iPod touch 5G (iOS 9.3.5), iPhone 5s (iOS 10.3.3), iPhone 5 (iOS 6.1.4), iPhone 4S (iOS 6.1.3)" },
+        { "class": "DepictionTableTextView", "title": "Version", "text": "1.1.0" },
+        { "class": "DepictionTableTextView", "title": "App", "text": "Twitter 7.29.1 (iOS 9+) / 6.x (iOS 8+) / 5.0.x (iOS 5-8), Tweetbot 2.7.2 (iOS 5-8)" },
+        { "class": "DepictionTableTextView", "title": "OS", "text": "iOS 5-8 (armv7) / iOS 8+ (armv7 / arm64)" },
+        { "class": "DepictionTableTextView", "title": "Tested on", "text": "iPod touch 5G (iOS 9.3.5, 6.1.3), iPhone 5s (iOS 10.3.3), iPhone 5 (iOS 6.1.4, 6.1.3), iPhone 4S (iOS 6.1.3)" },
         { "class": "DepictionTableTextView", "title": "Depends", "text": "MobileSubstrate, firmware (>= 5.0)" },
         { "class": "DepictionTableTextView", "title": "License", "text": "GPL-3.0 (GPLv3), effective 2026-12-24" },
         { "class": "DepictionSeparatorView" },

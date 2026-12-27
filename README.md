@@ -1,6 +1,6 @@
 # TweetEnabler
 
-Twitter for iPhone の 7.29.1（iOS 9 以降）と 5.0.x（iOS 5〜8）を、現在の X（旧 Twitter）で再び使えるようにする Tweak です。
+Twitter for iPhone の 7.29.1（iOS 9 以降）、6.x（iOS 8 以降）、5.0.x（iOS 5〜8）、および Tweetbot 2.7.2（iOS 5〜8）を、現在の X（旧 Twitter）で再び使えるようにする Tweak です。
 
 TweetEnabler はアプリの通信を横取りし、現行の GraphQL API や稼働中の REST API に載せ替えて応答を変換します。
 
@@ -10,23 +10,25 @@ TweetEnabler はアプリの通信を横取りし、現行の GraphQL API や稼
 
 ## 保証動作環境
 
-| Twitter               | iOS                                  | モジュール                 | 確認した端末                                      |
-| --------------------- | ------------------------------------ | -------------------------- | ------------------------------------------------- |
-| 7.29.1                | 脱獄済み iOS 9 以降（armv7 / arm64） | `TweetEnabler.dylib`       | iPod touch 5G / iOS 9.3.5、iPhone 5s / iOS 10.3.3 |
-| 5.0.x（5.0.3 で確認） | 脱獄済み iOS 5〜8（armv7）           | `TweetEnablerLegacy.dylib` | iPhone 5 / iOS 6.1.4、iPhone 4S / iOS 6.1.3       |
+| アプリ | iOS | モジュール | 確認した端末 |
+| --- | --- | --- | --- |
+| Twitter 7.29.1 | 脱獄済み iOS 9 以降（armv7 / arm64） | `TweetEnabler.dylib` | iPod touch 5G / iOS 9.3.5、iPhone 5s / iOS 10.3.3 |
+| Twitter 6.x（6.13.6 で確認） | 脱獄済み iOS 8 以降（armv7 / arm64） | `TweetEnabler.dylib` | iPod touch 5G / iOS 9.3.5（iOS 8・arm64 実機は未確認） |
+| Twitter 5.0.x（5.0.3 で確認） | 脱獄済み iOS 5〜8（armv7） | `TweetEnablerLegacy.dylib` | iPhone 5 / iOS 6.1.4、iPhone 4S / iOS 6.1.3 |
+| Tweetbot 2.7.2 | 脱獄済み iOS 5〜8（armv7） | `TweetEnablerLegacy.dylib` | iPhone 5 / iOS 6.1.3、iPod touch 5G / iOS 6.1.3 |
 
-1 つの `.deb` パッケージに両方のモジュールが入っており、端末の iOS バージョンに応じて対応する側だけが読み込まれます。5.0.3 版の詳細については [Twitter 5.0.3 版](#twitter-503-版) を参照してください。
+1 つの `.deb` パッケージに両方のモジュールが入っており、端末の iOS バージョンに応じて対応する側だけが読み込まれます。Twitter 6.x 版は [Twitter 6.x 版](#twitter-6x-版)、5.0.3 版は [Twitter 5.0.3 版](#twitter-503-版)、Tweetbot 2.7.2 版は [Tweetbot 2.7.2 版](#tweetbot-272-版) を参照してください。
 
 ## 新規ログイン
 
-Web 版の Cookie（`auth_token`）でログインできます（7.29.1 / 5.0.3 共通）。
+Web 版の Cookie（`auth_token`）でログインできます（Twitter 7.29.1 / 6.x / 5.0.3 共通）。
 
 1. PC か別端末のブラウザで `https://x.com` にログインする
 2. 開発者ツール（Application の Cookies から `https://x.com`）で `auth_token` の値（40 文字の英数字）をコピーする
 3. iPod / iPhone の Twitter アプリでログイン画面を開く
 4. ユーザー名欄に適当な文字（自分の `@ユーザー名` や `cookie` でも可）を入れ、パスワード欄に `auth_token` を貼ってログインを押す
 
-※ 5.0.3 版では iOS の「設定」にある Twitter アカウント連携は使用しません。
+※ 5.0.3 版では iOS の「設定」にある Twitter アカウント連携は使用しません。Tweetbot 2.7.2 版では OAuth 画面に表示される入力欄に `auth_token` を入力します（詳細は [Tweetbot 2.7.2 版](#tweetbot-272-版)）。
 
 ## 使える機能（Twitter 7.29.1）
 
@@ -58,6 +60,26 @@ Web 版の Cookie（`auth_token`）でログインできます（7.29.1 / 5.0.3 
 - 動画の再生回数は表示されません
 - タイムラインの読み込みに時間がかかったり、スクロール中に引っかかったりすることがあります
 
+## Twitter 6.x 版
+
+`TweetEnabler.dylib` が iOS 8 以降（`armv7` / `arm64`）に対応し、Twitter 6.x の v1.1 通信（`NSURLConnection` / `NSURLSession`）および証明書ピンニング・SPDY を処理します。
+
+### 使える機能（6.13.6 で確認）
+
+- ログイン
+- ホームタイムラインとページ送り
+- 通知（アクティビティ）
+- 検索
+- プロフィールとメディアタブ
+- ツイート詳細と会話一覧
+- DM
+- ツイート投稿、いいね、リツイート（取り消し含む）
+
+### 制限
+
+- iOS 8 実機および 64bit（arm64）端末での v6 動作は未確認です（ビルドとバイナリ構造のみ検証済み）。
+- 7.29.1 専用の UI 補正フックは 6.x では無効になります。
+
 ## Twitter 5.0.3 版
 
 [@shima0625](https://github.com/shima0625) さんによる [PR #3](https://github.com/himais0giiiin/TweetEnabler/pull/3) で追加された、iOS 5〜8 向けのモジュールです。`TweetEnablerLegacy.dylib` が 5.0.3 の使う Twitter API v1 の通信をアプリの中で直接処理します。中継サーバーは使いません。
@@ -84,9 +106,36 @@ iOS 5〜6 の標準の通信機能は TLS 1.2 を使えないので、TLS 1.2 �
 - 話題別（ストーリー）はトレンドと画像検索から作っています
 - 下書きは他の端末と同期されません
 
+## Tweetbot 2.7.2 版
+
+[@potechilike](https://github.com/potechilike) さんおよび Muse [AI] による [PR #5](https://github.com/himais0giiiin/TweetEnabler/pull/5) で `Legacy5`（`TweetEnablerLegacy.dylib`）に追加されました。
+
+### 必要なもの
+
+iOS 5〜6 では TLS 1.2 を有効にする Tweak（Secure Bridge 等）が別途必要です。
+
+### ログイン
+
+アカウント追加時の OAuth 画面（`/oauth/authorize`）に表示される入力欄へ `auth_token` を入力してログインします。
+
+### 使える機能
+
+- ホームタイムライン
+- ツイート投稿、いいね、リツイート、リプライ、引用ツイート（`attachment_url` 対応）
+- DM
+- 検索
+- リスト
+- プロフィール
+- 会話表示（祖先チェーン）
+
+### 制限
+
+- 会話表示は祖先チェーンのみです（Tweetbot 2.7.2 の仕様）。
+- プッシュ通知とストリーミングは非対応です。
+
 ## ビルド方法
 
-Theos と、`iPhoneOS10.3.sdk`（7.29.1 版）、`iPhoneOS9.3.sdk`（5.0.3 版）が必要です。`packages/` 配下に `.deb` パッケージを出力します。中身は `armv7` / `arm64` の `TweetEnabler.dylib`、`armv7` の `TweetEnablerLegacy.dylib`、および `/Library/Application Support/TweetEnabler/` 配下のランタイム・ライセンスです。
+Theos と、`iPhoneOS11.4.sdk`（`TweetEnabler`、iOS 8.0 ターゲット）、`iPhoneOS9.3.sdk`（`Legacy5`、iOS 5.0 ターゲット；WSL 等で 9.3 SDK が使えない場合は `11.4:5.0` でもビルド可）が必要です。`packages/` 配下に `.deb` パッケージを出力します。中身は `armv7` / `arm64` の `TweetEnabler.dylib`、`armv7` の `TweetEnablerLegacy.dylib`、および `/Library/Application Support/TweetEnabler/` 配下のランタイム・ライセンスです。
 
 ```bash
 export THEOS=~/theos
@@ -110,6 +159,7 @@ X が GraphQL API の `queryId` や `features` を予告なく変えることが
 
 ## Special Thanks
 
+- **[@potechilike](https://github.com/potechilike) & Muse [AI]** — [PR #5](https://github.com/himais0giiiin/TweetEnabler/pull/5) でのコントリビューション。`Legacy5`（`TweetEnablerLegacy.dylib`）に Tweetbot 2.7.2 対応（OAuth 画面での `auth_token` ログイン、ホーム・投稿・いいね・リツイート・リプライ・引用ツイート・DM・検索・リスト・プロフィール・会話表示、64bit ID 丸め補正など）を追加してくださいました。
 - **[@shima0625](https://github.com/shima0625)** — [TweetEnabler+](https://github.com/shima0625/TweetEnabler-plus) の開発および [PR #3](https://github.com/himais0giiiin/TweetEnabler/pull/3) でのコントリビューション。Twitter 7.29.1 の互換性改善（リプライ、リツイート、検索、リスト、アンケート、リンクカード、翻訳、プロフィール編集、`x-client-transaction-id` 生成など）と、iOS 5〜8 向けの Twitter 5.0.x 対応（`Legacy5`）、実機向け回帰テスト基盤を提供してくださいました。
 - **[@Preloading](https://github.com/Preloading)** — [TwitterAPIBridge](https://github.com/Preloading/TwitterAPIBridge)（5.0.x モジュールにおける Twitter API v1 エンドポイントおよびレスポンス形式の参考元）
 - **[@vladkens](https://github.com/vladkens)** — [twscrape](https://github.com/vladkens/twscrape)（ブックマークのエントリ・カーソル解析の参考元）

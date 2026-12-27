@@ -857,8 +857,25 @@ static id TEV11ConversationFromInstructions(NSArray *instructions,
 
 // Converts /1.1/search/typeahead.json users into a valid URT search timeline so
 // user search still returns clickable profiles when Web SearchTimeline is 404-gated.
-static id TEV11SearchFallbackFromTypeahead(NSDictionary *json, NSString *query, BOOL v11Search) {
+static id TEV11SearchFallbackFromTypeaheadEx(NSDictionary *json, NSString *query, BOOL v11Search, BOOL universalSearch) {
     NSArray *rawUsers = TEArr(json[@"users"]);
+    if (universalSearch) {
+        NSMutableArray *userItems = [NSMutableArray array];
+        for (NSDictionary *raw in rawUsers) {
+            if (![raw isKindOfClass:[NSDictionary class]]) continue;
+            NSString *uid = TEStr(raw[@"id_str"]);
+            if (!uid.length && [raw[@"id"] respondsToSelector:@selector(longLongValue)]) {
+                uid = [NSString stringWithFormat:@"%lld", [raw[@"id"] longLongValue]];
+            }
+            if (!uid.length) continue;
+            NSMutableDictionary *u = [raw mutableCopy];
+            u[@"id_str"] = uid;
+            u[@"id"] = @([uid longLongValue]);
+            [userItems addObject:@{ @"data": u }];
+        }
+        NSArray *modules = userItems.count ? @[ @{ @"user_gallery": @{ @"data": userItems } } ] : @[];
+        return @{ @"modules": modules, @"metadata": @{ @"query": query ?: @"" } };
+    }
     if (v11Search) {
         return @{ @"statuses": @[], @"search_metadata": @{ @"count": @0 } };
     }
@@ -908,6 +925,340 @@ static id TEV11SearchFallbackFromTypeahead(NSDictionary *json, NSString *query, 
             @"responseObjects": @{ @"feedbackActions": @{}, @"immediateReactions": @{} },
         },
     };
+}
+
+static inline id TEV11SearchFallbackFromTypeahead(NSDictionary *json, NSString *query, BOOL v11Search) {
+    return TEV11SearchFallbackFromTypeaheadEx(json, query, v11Search, NO);
+}
+
+// Converts GraphQL URT instructions -> Twitter 6.x /1.1/timeline/*.json format:
+// { "response": { "timeline": [ { "tweet": { "id": "..." } } ], "cursor": { "top": "...", "bottom": "..." } },
+//   "twitter_objects": { "tweets": {...}, "users": {...}, "event_summaries": {}, "custom_timelines": {} } }
+static NSDictionary *TEV11TimelineResponseFromInstructions(NSArray *instructions, NSString *timelineId) {
+    if (![instructions isKindOfClass:[NSArray class]]) return nil;
+    id arr = TEV11TimelineFromInstructions(instructions, timelineId, YES, YES, nil);
+    if (![arr isKindOfClass:[NSArray class]]) return nil;
+
+    NSMutableDictionary *tweets = [NSMutableDictionary dictionary];
+    NSMutableDictionary *users  = [NSMutableDictionary dictionary];
+    NSMutableArray *timelineEntries = [NSMutableArray array];
+    NSString *topCursor = nil, *bottomCursor = nil;
+
+    for (NSDictionary *instruction in instructions) {
+        if (![instruction isKindOfClass:[NSDictionary class]]) continue;
+        for (NSDictionary *entry in TEArr(instruction[@"entries"]) ?: @[]) {
+            NSDictionary *content = TEDict(entry[@"content"]);
+            NSString *entryType = TEStr(content[@"entryType"]) ?: TEStr(content[@"__typename"]) ?: @"";
+            if ([entryType isEqualToString:@"TimelineTimelineCursor"]) {
+                NSString *ct = TEStr(content[@"cursorType"]) ?: @"";
+                NSString *cv = TEStr(content[@"value"]);
+                if (cv.length) {
+                    if ([ct isEqualToString:@"Top"] && !topCursor) topCursor = cv;
+                    if ([ct isEqualToString:@"Bottom"] && !bottomCursor) bottomCursor = cv;
+                }
+            }
+        }
+    }
+
+    void (^registerTweet)(NSDictionary *) = ^(NSDictionary *src) {
+        if (![src isKindOfClass:[NSDictionary class]]) return;
+        NSString *tid = TEStr(src[@"id_str"]);
+        if (!tid.length) return;
+        NSMutableDictionary *flat = [src mutableCopy];
+        if (!flat[@"text"] && TEStr(flat[@"full_text"])) flat[@"text"] = flat[@"full_text"];
+        NSDictionary *u = TEDict(flat[@"user"]);
+        NSString *uid = TEStr(u[@"id_str"]);
+        if (uid.length && u) {
+            users[uid] = u;
+            flat[@"user_id"] = @([uid longLongValue]);
+            flat[@"user_id_str"] = uid;
+        }
+        NSDictionary *rt = TEDict(flat[@"retweeted_status"]);
+        if (rt && TEStr(rt[@"id_str"]).length) {
+            NSString *rtid = TEStr(rt[@"id_str"]);
+            flat[@"retweeted_status_id"] = @([rtid longLongValue]);
+            flat[@"retweeted_status_id_str"] = rtid;
+            NSMutableDictionary *rtFlat = [rt mutableCopy];
+            if (!rtFlat[@"text"] && TEStr(rtFlat[@"full_text"])) rtFlat[@"text"] = rtFlat[@"full_text"];
+            NSDictionary *ru = TEDict(rtFlat[@"user"]);
+            NSString *ruid = TEStr(ru[@"id_str"]);
+            if (ruid.length && ru) {
+                users[ruid] = ru;
+                rtFlat[@"user_id"] = @([ruid longLongValue]);
+                rtFlat[@"user_id_str"] = ruid;
+            }
+            tweets[rtid] = rtFlat;
+        }
+        NSDictionary *qt = TEDict(flat[@"quoted_status"]);
+        if (qt && TEStr(qt[@"id_str"]).length) {
+            NSString *qtid = TEStr(qt[@"id_str"]);
+            flat[@"quoted_status_id"] = @([qtid longLongValue]);
+            flat[@"quoted_status_id_str"] = qtid;
+            NSMutableDictionary *qtFlat = [qt mutableCopy];
+            if (!qtFlat[@"text"] && TEStr(qtFlat[@"full_text"])) qtFlat[@"text"] = qtFlat[@"full_text"];
+            NSDictionary *qu = TEDict(qtFlat[@"user"]);
+            NSString *quid = TEStr(qu[@"id_str"]);
+            if (quid.length && qu) {
+                users[quid] = qu;
+                qtFlat[@"user_id"] = @([quid longLongValue]);
+                qtFlat[@"user_id_str"] = quid;
+            }
+            tweets[qtid] = qtFlat;
+        }
+        tweets[tid] = flat;
+    };
+
+    for (NSDictionary *tw in (NSArray *)arr) {
+        if (![tw isKindOfClass:[NSDictionary class]]) continue;
+        NSString *tid = TEStr(tw[@"id_str"]);
+        if (!tid.length) continue;
+        registerTweet(tw);
+        [timelineEntries addObject:@{ @"tweet": @{ @"id": tid } }];
+    }
+
+    NSMutableDictionary *responseObj = [@{ @"timeline": timelineEntries } mutableCopy];
+    NSMutableDictionary *cursorObj = [NSMutableDictionary dictionary];
+    if (topCursor.length) cursorObj[@"top"] = topCursor;
+    if (bottomCursor.length) cursorObj[@"bottom"] = bottomCursor;
+    if (cursorObj.count) responseObj[@"cursor"] = cursorObj;
+
+    return @{
+        @"response": responseObj,
+        @"twitter_objects": @{
+            @"tweets": tweets,
+            @"users": users,
+            @"event_summaries": @{},
+            @"custom_timelines": @{},
+        },
+    };
+}
+
+// Converts GraphQL URT instructions -> Twitter 6.x /1.1/search/universal.json format:
+// { "modules": [ { "status": { "data": <v1.1 tweet> } } | { "user_gallery": { "data": [ { "data": <v1.1 user> } ] } } ], "metadata": {...} }
+static NSDictionary *TEV11UniversalSearchFromInstructions(NSArray *instructions, NSString *query) {
+    if (![instructions isKindOfClass:[NSArray class]]) return nil;
+    NSMutableArray *modules = [NSMutableArray array];
+    NSMutableArray *userItems = [NSMutableArray array];
+    NSString *bottomCursor = nil;
+    NSString *topCursor = nil;
+
+    for (NSDictionary *instruction in instructions) {
+        if (![instruction isKindOfClass:[NSDictionary class]]) continue;
+        for (NSDictionary *entry in TEArr(instruction[@"entries"]) ?: @[]) {
+            if (![entry isKindOfClass:[NSDictionary class]]) continue;
+            NSString *entryId = TEStr(entry[@"entryId"]) ?: @"";
+            if ([entryId hasPrefix:@"promoted-"] || [entryId rangeOfString:@"promoted-tweet"].location != NSNotFound) continue;
+            NSDictionary *content = TEDict(entry[@"content"]);
+            if (!content) continue;
+            NSString *entryType = TEStr(content[@"entryType"]) ?: TEStr(content[@"__typename"]) ?: @"";
+            if ([entryType isEqualToString:@"TimelineTimelineCursor"]) {
+                NSString *ct = TEStr(content[@"cursorType"]) ?: @"";
+                NSString *cv = TEStr(content[@"value"]);
+                if (cv.length) {
+                    if ([ct isEqualToString:@"Top"] && !topCursor) topCursor = cv;
+                    if ([ct isEqualToString:@"Bottom"] && !bottomCursor) bottomCursor = cv;
+                }
+                continue;
+            }
+            NSArray *items = ([entryType isEqualToString:@"TimelineTimelineModule"])
+                ? TEArr(content[@"items"]) : @[ @{ @"item": content } ];
+            for (NSDictionary *it in items ?: @[]) {
+                NSDictionary *ic = TEDict(TEDict(it[@"item"])[@"itemContent"]) ?: TEDict(content[@"itemContent"]);
+                if (!ic || ic[@"promotedMetadata"]) continue;
+                NSString *itemType = TEStr(ic[@"itemType"]) ?: TEStr(ic[@"__typename"]) ?: @"";
+                if ([itemType isEqualToString:@"TimelineUser"] || ic[@"user_results"]) {
+                    NSDictionary *u = TEV11UserFromGraphQL(TEDict(ic[@"user_results"])[@"result"]);
+                    if (u && TEStr(u[@"id_str"]).length) {
+                        [userItems addObject:@{ @"data": u }];
+                    }
+                    continue;
+                }
+                NSDictionary *tr = TEDict(ic[@"tweet_results"]);
+                NSDictionary *res = TEDict(tr[@"result"]);
+                if (!res) continue;
+                NSDictionary *tw = TEV11TweetFromResult(res, YES);
+                if (tw && TEStr(tw[@"id_str"]).length) {
+                    NSMutableDictionary *mut = [tw mutableCopy];
+                    if (!mut[@"entities"]) mut[@"entities"] = @{ @"urls": @[], @"hashtags": @[], @"user_mentions": @[] };
+                    if (!mut[@"text"] && TEStr(mut[@"full_text"])) mut[@"text"] = mut[@"full_text"];
+                    [modules addObject:@{ @"status": @{ @"data": mut } }];
+                }
+            }
+        }
+    }
+    if (userItems.count) {
+        [modules insertObject:@{ @"user_gallery": @{ @"data": userItems } } atIndex:0];
+    }
+    NSMutableDictionary *meta = [NSMutableDictionary dictionary];
+    meta[@"query"] = query ?: @"";
+    if (topCursor.length) meta[@"refresh_cursor"] = topCursor;
+    if (bottomCursor.length) meta[@"cursor"] = bottomCursor;
+    return @{ @"modules": modules, @"metadata": meta };
+}
+
+// Extracts the Bottom cursor value from GraphQL URT instructions.
+static NSString *TEExtractBottomCursorFromInstructions(NSArray *instructions) {
+    if (![instructions isKindOfClass:[NSArray class]]) return nil;
+    for (NSDictionary *instruction in instructions) {
+        if (![instruction isKindOfClass:[NSDictionary class]]) continue;
+        for (NSDictionary *entry in TEArr(instruction[@"entries"]) ?: @[]) {
+            if (![entry isKindOfClass:[NSDictionary class]]) continue;
+            NSDictionary *content = TEDict(entry[@"content"]);
+            NSString *entryType = TEStr(content[@"entryType"]) ?: TEStr(content[@"__typename"]) ?: @"";
+            if ([entryType isEqualToString:@"TimelineTimelineCursor"]) {
+                NSString *ct = TEStr(content[@"cursorType"]) ?: @"";
+                NSString *cv = TEStr(content[@"value"]);
+                if ([ct isEqualToString:@"Bottom"] && cv.length) return cv;
+            }
+        }
+    }
+    return nil;
+}
+
+static long long TESnowflakeMillis(NSString *idStr) {
+    if (![idStr isKindOfClass:[NSString class]] || !idStr.length) return 0;
+    unsigned long long sid = strtoull(idStr.UTF8String, NULL, 10);
+    if (!sid) return 0;
+    return (long long)((sid >> 22) + 1288834974657ULL);
+}
+
+static NSString *TEFormatTwitterDateMillis(long long millis) {
+    if (millis <= 0) return @"Thu Jan 01 00:00:00 +0000 1970";
+    static NSDateFormatter *fmt;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        fmt = [NSDateFormatter new];
+        fmt.locale = [[NSLocale alloc] initWithLocaleIdentifier:@"en_US_POSIX"];
+        fmt.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
+        fmt.dateFormat = @"EEE MMM dd HH:mm:ss '+0000' yyyy";
+    });
+    @synchronized (fmt) {
+        return [fmt stringFromDate:[NSDate dateWithTimeIntervalSince1970:(NSTimeInterval)millis / 1000.0]];
+    }
+}
+
+static NSDictionary *TERESTHydrateTweet(NSDictionary *tweets, NSDictionary *users, NSString *tweetId, NSUInteger depth) {
+    if (depth > 2 || !tweetId.length) return nil;
+    NSDictionary *raw = TEDict(tweets[tweetId]);
+    if (!raw) return nil;
+    NSMutableDictionary *t = [raw mutableCopy];
+    NSString *uid = TEStr(raw[@"user_id_str"]) ?: [raw[@"user_id"] description];
+    NSDictionary *u = uid.length ? TEDict(users[uid]) : nil;
+    if (u) t[@"user"] = u;
+    if (!t[@"id_str"]) t[@"id_str"] = tweetId;
+    if (!t[@"id"]) t[@"id"] = @([tweetId longLongValue]);
+    if (!t[@"text"] && TEStr(t[@"full_text"])) t[@"text"] = t[@"full_text"];
+    if (!t[@"entities"]) t[@"entities"] = @{ @"urls": @[], @"hashtags": @[], @"user_mentions": @[] };
+    NSString *rtId = TEStr(raw[@"retweeted_status_id_str"]);
+    if (rtId.length) {
+        NSDictionary *inner = TERESTHydrateTweet(tweets, users, rtId, depth + 1);
+        if (inner) t[@"retweeted_status"] = inner;
+    }
+    return TEDict(t[@"user"]) ? t : nil;
+}
+
+// Translates X's /2/notifications/all.json URT payload into Twitter 6.x
+// /1.1/activity/about_me.json array matching TFNTwitterActivityItem.
+static NSArray *TEV11ActivitiesFromNotifications(NSDictionary *json, NSDictionary *meUser, NSString **outBottomCursor) {
+    NSDictionary *objects = TEDict(json[@"globalObjects"]) ?: @{};
+    NSDictionary *tweets = TEDict(objects[@"tweets"]) ?: @{};
+    NSDictionary *users = TEDict(objects[@"users"]) ?: @{};
+    NSDictionary *notifications = TEDict(objects[@"notifications"]) ?: @{};
+    NSArray *instructions = TEArr(TEDict(json[@"timeline"])[@"instructions"]) ?: @[];
+
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSDictionary *instruction in instructions) {
+        if (![instruction isKindOfClass:[NSDictionary class]]) continue;
+        NSArray *entries = TEArr(TEDict(instruction[@"addEntries"])[@"entries"]);
+        for (NSDictionary *entry in entries ?: @[]) {
+            if (![entry isKindOfClass:[NSDictionary class]]) continue;
+            NSDictionary *cursor = TEDict(TEDict(TEDict(entry[@"content"])[@"operation"])[@"cursor"]);
+            if (cursor) {
+                if ([TEStr(cursor[@"cursorType"]) isEqualToString:@"Bottom"] &&
+                    TEStr(cursor[@"value"]).length && outBottomCursor) {
+                    *outBottomCursor = TEStr(cursor[@"value"]);
+                }
+                continue;
+            }
+            NSDictionary *content = TEDict(TEDict(TEDict(entry[@"content"])[@"item"])[@"content"]);
+            long long sortMs = [[entry[@"sortIndex"] description] longLongValue];
+            NSString *tweetId = TEStr(TEDict(content[@"tweet"])[@"id"]);
+            if (tweetId.length) {
+                NSDictionary *tw = TERESTHydrateTweet(tweets, users, tweetId, 0);
+                if (!tw) continue;
+                NSDictionary *author = TEDict(tw[@"user"]);
+                NSString *action = TEStr(tw[@"in_reply_to_status_id_str"]).length ? @"reply" : @"mention";
+                long long ms = TESnowflakeMillis(tweetId);
+                if (ms <= 0) ms = sortMs;
+                NSString *pos = [NSString stringWithFormat:@"%lld", ms > 0 ? ms : 1LL];
+                [out addObject:@{
+                    @"action": action,
+                    @"created_at": TEStr(tw[@"created_at"]) ?: TEFormatTwitterDateMillis(ms),
+                    @"max_position": pos,
+                    @"min_position": pos,
+                    @"sources": author ? @[ author ] : @[],
+                    @"targets": @[ tw ],
+                    @"target_objects": @[ tw ],
+                }];
+                continue;
+            }
+            NSString *noteId = TEStr(TEDict(content[@"notification"])[@"id"]);
+            NSDictionary *note = noteId.length ? TEDict(notifications[noteId]) : nil;
+            if (!note) continue;
+            NSString *icon = TEStr(TEDict(note[@"icon"])[@"id"]) ?: @"";
+            NSString *action = [icon isEqualToString:@"heart_icon"]   ? @"favorite"
+                             : [icon isEqualToString:@"retweet_icon"] ? @"retweet"
+                             : [icon isEqualToString:@"person_icon"]  ? @"follow"
+                                                                      : nil;
+            if (!action) continue;
+            NSDictionary *agg = TEDict(TEDict(note[@"template"])[@"aggregateUserActionsV1"]);
+            NSMutableArray *sources = [NSMutableArray array];
+            for (NSDictionary *ref in TEArr(agg[@"fromUsers"]) ?: @[]) {
+                NSString *fuid = [TEDict(ref[@"user"])[@"id"] description];
+                NSDictionary *fu = fuid.length ? TEDict(users[fuid]) : nil;
+                if (fu) [sources addObject:fu];
+            }
+            NSMutableArray *targetTweets = [NSMutableArray array];
+            for (NSDictionary *ref in TEArr(agg[@"targetObjects"]) ?: @[]) {
+                NSString *tid = TEStr(TEDict(ref[@"tweet"])[@"id"]);
+                NSDictionary *tw = TERESTHydrateTweet(tweets, users, tid, 0);
+                if (tw) {
+                    if (TEDict(tw[@"retweeted_status"])) tw = TEDict(tw[@"retweeted_status"]);
+                    [targetTweets addObject:tw];
+                }
+            }
+            if (!sources.count) continue;
+            if (![action isEqualToString:@"follow"] && !targetTweets.count) continue;
+            long long ms = sortMs;
+            if (ms <= 0) ms = [[note[@"timestampMs"] description] longLongValue];
+            if (ms <= 0) continue;
+            NSString *pos = [NSString stringWithFormat:@"%lld", ms];
+            if ([action isEqualToString:@"follow"]) {
+                if (!meUser) continue;
+                [out addObject:@{
+                    @"action": action,
+                    @"created_at": TEFormatTwitterDateMillis(ms),
+                    @"max_position": pos,
+                    @"min_position": pos,
+                    @"sources": sources,
+                    @"targets": @[ meUser ],
+                    @"target_objects": @[],
+                }];
+            } else {
+                BOOL isFav = [action isEqualToString:@"favorite"];
+                [out addObject:@{
+                    @"action": action,
+                    @"created_at": TEFormatTwitterDateMillis(ms),
+                    @"max_position": pos,
+                    @"min_position": pos,
+                    @"sources": sources,
+                    @"targets": isFav ? targetTweets : @[],
+                    @"target_objects": isFav ? @[] : targetTweets,
+                }];
+            }
+        }
+    }
+    return out;
 }
 
 // Backward-compatible wrapper kept for ResponseFix.x and existing UserTweets callers.
@@ -1021,6 +1372,10 @@ static id TETranslateResponse(NSDictionary *json, NSDictionary *context, NSDicti
         NSString *prefix = TEStr(prefs[@"timeline_id_prefix"]) ?: [op stringByAppendingString:@"-"];
         if ([op isEqualToString:@"UserTweets"] && !TEStr(prefs[@"timeline_id_prefix"]))
             prefix = @"Profile-";
+        if ([context[@"v11Timeline"] boolValue]) {
+            return TEV11TimelineResponseFromInstructions(instructions,
+                [prefix stringByAppendingString:context[@"id"] ?: @""]);
+        }
         BOOL preserve = ![op isEqualToString:@"UserTweets"];
         return TEV11TimelineFromInstructions(instructions,
             [prefix stringByAppendingString:context[@"id"] ?: @""], asArray, preserve, nil);
@@ -1034,10 +1389,13 @@ static id TETranslateResponse(NSDictionary *json, NSDictionary *context, NSDicti
         return TEV11ConversationFromInstructions(instructions, focalId, asArray);
     }
 
-    // SearchTimeline (/2/search/adaptive.json or /1.1/search/tweets.json)
+    // SearchTimeline (/2/search/adaptive.json, /1.1/search/tweets.json, /1.1/search/universal.json)
     if ([op isEqualToString:@"SearchTimeline"]) {
         NSDictionary *sr = TEDict(json[@"data"][@"search_by_raw_query"]);
         NSArray *instructions = TEArr(TEDict(TEDict(sr[@"search_timeline"])[@"timeline"])[@"instructions"]);
+        if ([context[@"universalSearch"] boolValue]) {
+            return TEV11UniversalSearchFromInstructions(instructions, context[@"id"]);
+        }
         if ([context[@"v11Search"] boolValue]) {
             id arr = TEV11TimelineFromInstructions(instructions, @"Search", YES, YES, nil);
             if (![arr isKindOfClass:[NSArray class]]) return nil;
@@ -1056,6 +1414,9 @@ static id TETranslateResponse(NSDictionary *json, NSDictionary *context, NSDicti
     // HomeTimeline / HomeLatestTimeline fallback
     if ([op isEqualToString:@"HomeTimeline"] || [op isEqualToString:@"HomeLatestTimeline"]) {
         NSArray *instructions = TEArr(TEDict(TEDict(json[@"data"][@"home"])[@"home_timeline_urt"])[@"instructions"]);
+        if ([context[@"v11Timeline"] boolValue]) {
+            return TEV11TimelineResponseFromInstructions(instructions, @"Home");
+        }
         return TEV11TimelineFromInstructions(instructions, @"Home", asArray, YES, nil);
     }
 

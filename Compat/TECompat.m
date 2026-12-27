@@ -399,17 +399,20 @@ __attribute__((constructor)) static void Install(void) {
         // Twitter 5.x is handled by TweetEnablerLegacy.dylib (same bundle ID).
         NSString *appVersion =
             [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
-        if ([appVersion isKindOfClass:NSString.class] && [appVersion integerValue] < 7) return;
+        NSInteger major = [appVersion isKindOfClass:NSString.class] ? [appVersion integerValue] : 0;
+        if (major < 6) return;
         dispatch_async(dispatch_get_main_queue(), ^{
             if (gTEDebug)
                 LogPath = [NSHomeDirectory()
                     stringByAppendingPathComponent:@"Documents/TweetEnablerCompat.log"];
-            InstallNativeUIFixes();
-            TEInstallAutoplayCompat();
-            TEInstallTextMeasureCompat();
-            TEInstallBookmarkOrderHook();
-            TEInstallPollRegistryCompat();
-            TEInstallStreamingRelay();
+            if (major >= 7) {
+                InstallNativeUIFixes();
+                TEInstallAutoplayCompat();
+                TEInstallTextMeasureCompat();
+                TEInstallBookmarkOrderHook();
+                TEInstallPollRegistryCompat();
+                TEInstallStreamingRelay();
+            }
             MSHookMessageEx(NSURLSession.class, @selector(dataTaskWithRequest:completionHandler:),
                             (IMP)DataCompletion, (IMP *)&OrigDataCompletion);
             MSHookMessageEx(NSURLSession.class, @selector(dataTaskWithRequest:), (IMP)Data,
