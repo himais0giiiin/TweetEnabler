@@ -75,14 +75,17 @@ static void TEHeaderWaitOnMain(dispatch_block_t block) {
     self.finished = YES;
     [self clearObserver];
     NSURLProtocol *owner = self.owner;
-    if (owner)
+    if (owner) {
+        BOOL ja = [[[NSLocale preferredLanguages] firstObject] hasPrefix:@"ja"];
         [owner.client URLProtocol:owner
                  didFailWithError:[NSError errorWithDomain:NSURLErrorDomain
                                                       code:NSURLErrorTimedOut
                                                   userInfo:@{
                                                       NSLocalizedDescriptionKey :
-                                                          @"接続の準備が完了しませんでした。"
+                                                          ja ? @"接続の準備が完了しませんでした。"
+                                                             : @"Could not finish preparing the connection."
                                                   }]];
+    }
 }
 - (void)begin {
     if (self.started || self.cancelled || self.finished) return;

@@ -24,10 +24,11 @@ static void NativeProfileSubmit(id controller, SEL command) {
     Log(@"native-header profile save waits for public initialization; no request sent");
     if ([controller isKindOfClass:UIViewController.class] &&
         ![(UIViewController *)controller presentedViewController]) {
+        BOOL ja = [[[NSLocale preferredLanguages] firstObject] hasPrefix:@"ja"];
         UIAlertController *alert = [UIAlertController
-            alertControllerWithTitle:@"接続準備中"
-                             message:
-                                 @"少し待ってから、もう一度保存してください。入力内容はそのまま残っています。"
+            alertControllerWithTitle:ja ? @"接続準備中" : @"Connecting"
+                             message:ja ? @"少し待ってから、もう一度保存してください。入力内容はそのまま残っています。"
+                                        : @"Please wait a moment and try saving again. Your changes are still here."
                       preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"OK"
                                                   style:UIAlertActionStyleDefault

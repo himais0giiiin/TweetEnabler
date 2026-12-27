@@ -104,7 +104,7 @@ static inline void TEApplyWebSessionToRequest(NSMutableURLRequest *req,
     [req setValue:csrf forHTTPHeaderField:@"x-csrf-token"];
     [req setValue:@"OAuth2Session" forHTTPHeaderField:@"x-twitter-auth-type"];
     [req setValue:@"yes" forHTTPHeaderField:@"x-twitter-active-user"];
-    [req setValue:@"ja" forHTTPHeaderField:@"x-twitter-client-language"];
+    [req setValue:TEPreferredClientLanguage(req) forHTTPHeaderField:@"x-twitter-client-language"];
     [req setValue:@"https://x.com" forHTTPHeaderField:@"Origin"];
     [req setValue:@"https://x.com/" forHTTPHeaderField:@"Referer"];
     [req setValue:secFetchSite forHTTPHeaderField:@"sec-fetch-site"];

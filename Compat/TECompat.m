@@ -309,12 +309,14 @@ static TECompletion Observed(NSString *op, NSURLRequest *request, NSURLRequest *
                     Log(@"translation response_text=1 legacy_model=1");
                 } else {
                     Log(@"translation legacy_model=0");
+                    BOOL ja = [[[NSLocale preferredLanguages] firstObject] hasPrefix:@"ja"];
                     error = [NSError
                         errorWithDomain:@"TETranslationCompatibility"
                                    code:1
                                userInfo:@{
                                    NSLocalizedDescriptionKey :
-                                       @"翻訳結果を表示できません。投稿を開き直してからもう一度お試しください。"
+                                       ja ? @"翻訳結果を表示できません。投稿を開き直してからもう一度お試しください。"
+                                          : @"Could not display the translation. Reopen the post and try again."
                                }];
                 }
             }

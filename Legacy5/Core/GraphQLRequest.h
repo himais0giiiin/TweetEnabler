@@ -44,7 +44,7 @@ static BOOL TECoreApplyWebSession(NSMutableURLRequest *request, NSDictionary *se
     [request setValue:csrf forHTTPHeaderField:@"x-csrf-token"];
     [request setValue:@"OAuth2Session" forHTTPHeaderField:@"x-twitter-auth-type"];
     [request setValue:@"yes" forHTTPHeaderField:@"x-twitter-active-user"];
-    [request setValue:@"ja" forHTTPHeaderField:@"x-twitter-client-language"];
+    [request setValue:TEPreferredClientLanguage(request) forHTTPHeaderField:@"x-twitter-client-language"];
     [request setValue:@"https://x.com" forHTTPHeaderField:@"Origin"];
     [request setValue:@"https://x.com/" forHTTPHeaderField:@"Referer"];
     [request setValue:@"cors" forHTTPHeaderField:@"sec-fetch-mode"];

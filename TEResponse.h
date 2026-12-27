@@ -956,17 +956,19 @@ static NSDictionary *TEV11AccountSettingsFromViewer(NSDictionary *json) {
     NSDictionary *viewer = json[@"data"][@"viewer"];
     NSDictionary *user = TEV11UserFromGraphQL(viewer[@"user_results"][@"result"]);
     if (!user) return nil;
+    NSTimeZone *tz = [NSTimeZone localTimeZone];
+    NSString *tzName = tz.name ?: @"UTC";
     return @{
         @"always_use_https": @YES,
         @"discoverable_by_email": @NO,
         @"discoverable_by_mobile_phone": @NO,
         @"display_sensitive_media": @YES,
         @"geo_enabled": @NO,
-        @"language": @"ja",
+        @"language": TEPreferredClientLanguage(nil),
         @"protected": user[@"protected"] ?: @NO,
         @"screen_name": user[@"screen_name"] ?: @"",
         @"sleep_time": @{ @"enabled": @NO, @"end_time": [NSNull null], @"start_time": [NSNull null] },
-        @"time_zone": @{ @"name": @"Tokyo", @"tzinfo_name": @"Asia/Tokyo", @"utc_offset": @32400 },
+        @"time_zone": @{ @"name": tzName, @"tzinfo_name": tzName, @"utc_offset": @((NSInteger)tz.secondsFromGMT) },
         @"use_cookie_personalization": @YES,
         @"allow_contributor_request": @"all",
         @"allow_dms_from": @"following",

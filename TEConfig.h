@@ -199,3 +199,45 @@ static inline void TERefreshWebSession(NSString *accountID, NSString *authToken,
     if ([saved[@"auth_token"] isEqual:authToken] && ![saved[@"ct0"] isEqual:ct0])
         TESaveWebSession(accountID, authToken, ct0);
 }
+
+static inline NSString *TENormalizeClientLanguage(NSString *raw) {
+    if (![raw isKindOfClass:[NSString class]]) return nil;
+    NSString *s = [[raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]
+        stringByReplacingOccurrencesOfString:@"_" withString:@"-"];
+    if (!s.length) return nil;
+    NSString *lower = s.lowercaseString;
+    NSRange comma = [lower rangeOfString:@","];
+    if (comma.location != NSNotFound) lower = [lower substringToIndex:comma.location];
+    NSRange semi = [lower rangeOfString:@";"];
+    if (semi.location != NSNotFound) lower = [lower substringToIndex:semi.location];
+    lower = [lower stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!lower.length) return nil;
+
+    if ([lower hasPrefix:@"zh-hans"] || [lower isEqualToString:@"zh-cn"] || [lower isEqualToString:@"zh-sg"])
+        return @"zh-cn";
+    if ([lower hasPrefix:@"zh-hant"] || [lower isEqualToString:@"zh-tw"] || [lower isEqualToString:@"zh-hk"] || [lower isEqualToString:@"zh-mo"])
+        return @"zh-tw";
+    if ([lower isEqualToString:@"pt-br"] || [lower isEqualToString:@"en-gb"])
+        return lower;
+
+    NSArray *parts = [lower componentsSeparatedByString:@"-"];
+    NSString *primary = parts.count ? [parts objectAtIndex:0] : nil;
+    if (primary.length >= 2 && primary.length <= 3) {
+        NSCharacterSet *letters = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyz"];
+        if ([primary rangeOfCharacterFromSet:letters.invertedSet].location == NSNotFound)
+            return primary;
+    }
+    return nil;
+}
+
+static inline NSString *TEPreferredClientLanguage(NSURLRequest *req) {
+    if (req) {
+        NSString *existing = TENormalizeClientLanguage([req valueForHTTPHeaderField:@"x-twitter-client-language"]);
+        if (existing.length) return existing;
+        NSString *acceptLang = TENormalizeClientLanguage([req valueForHTTPHeaderField:@"Accept-Language"]);
+        if (acceptLang.length) return acceptLang;
+    }
+    NSArray *langs = [NSLocale preferredLanguages];
+    NSString *preferred = TENormalizeClientLanguage(langs.count ? [langs objectAtIndex:0] : nil);
+    return preferred.length ? preferred : @"en";
+}

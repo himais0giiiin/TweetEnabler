@@ -743,6 +743,8 @@ static NSDictionary *T5Error(NSInteger code, NSString *message) {
 }
 
 static NSDictionary *T5Settings(NSString *screenName) {
+    NSTimeZone *tz = [NSTimeZone localTimeZone];
+    NSString *tzName = tz.name ?: @"UTC";
     return @{
         @"sleep_time" : @{@"enabled" : @NO, @"start_time" : T5Null(), @"end_time" : T5Null()},
         @"trend_location" : @[ @{
@@ -753,13 +755,13 @@ static NSDictionary *T5Settings(NSString *screenName) {
             @"url" : @"http://where.yahooapis.com/v1/place/1",
             @"countryCode" : T5Null()
         } ],
-        @"language" : @"ja",
+        @"language" : TEPreferredClientLanguage(nil),
         @"always_use_https" : @YES,
         @"discoverable_by_email" : @NO,
         @"geo_enabled" : @NO,
         @"protected" : @NO,
         @"screen_name" : screenName ?: @"",
-        @"time_zone" : @{@"name" : @"Tokyo", @"tzinfo_name" : @"Asia/Tokyo", @"utc_offset" : @32400}
+        @"time_zone" : @{@"name" : tzName, @"tzinfo_name" : tzName, @"utc_offset" : @((NSInteger)tz.secondsFromGMT)}
     };
 }
 static NSDictionary *T5Configuration(void) {
