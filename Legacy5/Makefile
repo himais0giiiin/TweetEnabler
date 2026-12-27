@@ -12,6 +12,6 @@ TweetEnablerLegacy_FRAMEWORKS = Foundation Security CFNetwork CoreText CoreGraph
 # The iOS 9 SDK puts NSURLConnection/NSURLProtocol/NSHTTPURLResponse in
 # CFNetwork; on iOS 5-8 they live in Foundation. Flat namespace lets dyld
 # bind them from whichever loaded image exports them.
-TweetEnablerLegacy_LDFLAGS = -Wl,-flat_namespace
+TweetEnablerLegacy_LDFLAGS = -Wl,-flat_namespace -Wl,-undefined,dynamic_lookup
 
 include $(THEOS_MAKE_PATH)/tweak.mk
