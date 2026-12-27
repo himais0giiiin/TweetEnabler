@@ -174,7 +174,209 @@ static NSString *TE5RetweetSource(NSString *retweetID) {
 
 #pragma mark - routing
 
-typedef NS_ENUM(NSUInteger, TE5Kind) { TE5KindPass = 0, TE5KindLogin, TE5KindPlan, TE5KindStatic };
+typedef NS_ENUM(NSUInteger, TE5Kind) { TE5KindPass = 0, TE5KindLogin, TE5KindPlan, TE5KindStatic, TE5KindRaw };
+// TweetbotEnabler fork: Tweetbot 2.7.2 (com.tapbots.Tweetbot) support.
+static BOOL TE5IsTweetbot(void) {
+    static BOOL value;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        value = [NSBundle.mainBundle.bundleIdentifier isEqual:@"com.tapbots.Tweetbot"];
+    });
+    return value;
+}
+
+// Tweetbot 2.7.2 never reads id_str; it parses the numeric id as a double,
+// so 64-bit snowflake ids come back rounded to a multiple of 256 and X
+// answers 144 "No status found with that ID" for favorite/retweet/reply.
+// Remember rounded -> real for every id we serve and translate requests.
+static NSMutableDictionary *TE5IDMap(void) {
+    static NSMutableDictionary *map;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSString *path = [NSHomeDirectory()
+            stringByAppendingPathComponent:@"Documents/TweetbotEnabler-idmap.plist"];
+        map = [NSMutableDictionary dictionaryWithContentsOfFile:path]
+                  ?: [NSMutableDictionary dictionary];
+    });
+    return map;
+}
+static NSMutableArray *TE5TweetCache(void) {
+    static NSMutableArray *cache;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ cache = [NSMutableArray array]; });
+    return cache;
+}
+static void TE5NoteIDs(id object, NSUInteger depth, BOOL *changed) {
+    if (depth > 24) return;
+    if ([object isKindOfClass:NSDictionary.class]) {
+        NSString *idStr = object[@"id_str"];
+        // Remember served tweets so a standard-format quote can be turned
+        // back into the tweet it quotes at post time.
+        NSString *text = object[@"full_text"] ?: object[@"text"];
+        NSDictionary *user = [object[@"user"] isKindOfClass:NSDictionary.class]
+                                 ? object[@"user"]
+                                 : nil;
+        NSString *screenName = user[@"screen_name"];
+        if ([idStr isKindOfClass:NSString.class] &&
+            [text isKindOfClass:NSString.class] && text.length &&
+            [screenName isKindOfClass:NSString.class] && screenName.length) {
+            NSMutableArray *cache = TE5TweetCache();
+            BOOL known = NO;
+            for (NSDictionary *entry in cache)
+                if ([entry[@"id"] isEqual:idStr]) { known = YES; break; }
+            if (!known) {
+                [cache insertObject:@{@"id" : idStr, @"user" : screenName, @"text" : text}
+                            atIndex:0];
+                while (cache.count > 3000) [cache removeLastObject];
+            }
+        }
+        // Tweetbot walks a conversation by statuses/show on the numeric
+        // in_reply_to_status_id, which is double-rounded like id. Record the
+        // parent/quoted IDs too, or ancestors stop at the first unrecorded
+        // parent and the show request 502s on the rounded ID.
+        for (NSString *key in @[ @"id_str", @"in_reply_to_status_id_str",
+                                 @"quoted_status_id_str" ]) {
+            NSString *value = object[key];
+            if (![value isKindOfClass:NSString.class] || value.length <= 15) continue;
+            NSString *rounded = [NSString
+                stringWithFormat:@"%lld", (long long)(double)[value longLongValue]];
+            if (![rounded isEqual:value] && ![TE5IDMap()[rounded] isEqual:value]) {
+                if (TE5IDMap().count > 20000) [TE5IDMap() removeAllObjects];
+                TE5IDMap()[rounded] = value;
+                *changed = YES;
+            }
+        }
+        for (id value in [object allValues]) TE5NoteIDs(value, depth + 1, changed);
+    } else if ([object isKindOfClass:NSArray.class]) {
+        for (id value in object) TE5NoteIDs(value, depth + 1, changed);
+    }
+}
+static void TE5SaveIDMap(BOOL changed) {
+    if (!changed) return;
+    NSString *path = [NSHomeDirectory()
+        stringByAppendingPathComponent:@"Documents/TweetbotEnabler-idmap.plist"];
+    [TE5IDMap() writeToFile:path atomically:YES];
+}
+// Record IDs (and quote-cache entries) for a served object. Deliveries that
+// bypass te5_deliverJSON (ordered-JSON related results, discovery stories,
+// activity) must call this too, or tweets first seen there keep their
+// double-rounded ID and conversation/like requests miss the real tweet.
+static void TE5NoteServed(id object) {
+    if (!TE5IsTweetbot() || !object) return;
+    BOOL changed = NO;
+    TE5NoteIDs(object, 0, &changed);
+    TE5SaveIDMap(changed);
+}
+// Scan a raw GraphQL response for tweet IDs (rest_id / id_str) and remember
+// their rounded forms. Conversion strips quoted/parent tweets before the
+// served JSON is noted, so Tweetbot later asks statuses/show for a rounded
+// ID that was never recorded and retries the 502 forever.
+static void TE5NoteRawIDs(id object, NSUInteger depth, NSUInteger *budget, BOOL *changed) {
+    if (depth > 24 || *budget == 0) return;
+    (*budget)--;
+    if ([object isKindOfClass:NSDictionary.class]) {
+        for (NSString *key in @[ @"rest_id", @"id_str" ]) {
+            NSString *idStr = object[key];
+            if (![idStr isKindOfClass:NSString.class] || idStr.length <= 15) continue;
+            if ([idStr rangeOfCharacterFromSet:
+                         NSCharacterSet.decimalDigitCharacterSet.invertedSet]
+                    .location != NSNotFound)
+                continue;
+            NSString *rounded = [NSString
+                stringWithFormat:@"%lld", (long long)(double)[idStr longLongValue]];
+            if (![rounded isEqual:idStr] && ![TE5IDMap()[rounded] isEqual:idStr]) {
+                if (TE5IDMap().count > 20000) [TE5IDMap() removeAllObjects];
+                TE5IDMap()[rounded] = idStr;
+                *changed = YES;
+            }
+        }
+        for (id value in [object allValues]) TE5NoteRawIDs(value, depth + 1, budget, changed);
+    } else if ([object isKindOfClass:NSArray.class]) {
+        for (id value in object) TE5NoteRawIDs(value, depth + 1, budget, changed);
+    }
+}
+static void TE5NoteRawResponse(id json) {
+    if (!TE5IsTweetbot() || !json) return;
+    NSUInteger budget = 30000;
+    BOOL changed = NO;
+    TE5NoteRawIDs(json, 0, &budget, &changed);
+    TE5SaveIDMap(changed);
+}
+// statuses/show for an ID X does not know (a rounded ID with no map entry)
+// answers 502 and Tweetbot retries every few seconds indefinitely. Remember
+// recent failures and answer immediately instead of hitting the network.
+static NSMutableDictionary *TE5FailedShows(void) {
+    static NSMutableDictionary *failed;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ failed = [NSMutableDictionary dictionary]; });
+    return failed;
+}
+static NSString *TE5RealID(NSString *identifier) {
+    if (![identifier isKindOfClass:NSString.class]) return identifier;
+    return TE5IDMap()[identifier] ?: identifier;
+}
+
+// "Standard Quote" in Tweetbot's quote format settings is repurposed as a
+// modern quote: the compose screen still shows "@user: text" comment, but
+// at post time the quoted tweet is identified from the served-tweet cache
+// and sent as a native quote (attachment_url). Unidentified quotes post
+// in the classic format unchanged.
+static void TE5ModernQuote(NSMutableDictionary *params) {
+    NSString *status = params[@"status"];
+    if (![status isKindOfClass:NSString.class] || status.length < 4) return;
+    NSString *open = [status substringToIndex:1];
+    if (![open isEqual:@"\""] && ![open isEqual:@"\u201c"]) return;
+    if (![[status substringWithRange:NSMakeRange(1, 1)] isEqual:@"@"]) return;
+    NSRange colon = [status rangeOfString:@": "];
+    if (colon.location == NSNotFound || colon.location > 20) return;
+    NSString *author = [status substringWithRange:NSMakeRange(2, colon.location - 2)];
+    if (!author.length) return;
+    NSRange close = [status rangeOfString:@"\"" options:NSBackwardsSearch];
+    NSRange closeSmart = [status rangeOfString:@"\u201d" options:NSBackwardsSearch];
+    if (closeSmart.location != NSNotFound &&
+        (close.location == NSNotFound || closeSmart.location > close.location))
+        close = closeSmart;
+    if (close.location == NSNotFound || close.location <= NSMaxRange(colon)) return;
+    NSString *quoted = [status substringWithRange:
+        NSMakeRange(NSMaxRange(colon), close.location - NSMaxRange(colon))];
+    NSString *comment = [[status substringFromIndex:NSMaxRange(close)]
+        stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSDictionary *best = nil;
+    NSUInteger bestScore = 0;
+    for (NSDictionary *entry in TE5TweetCache()) {
+        if ([entry[@"user"] caseInsensitiveCompare:author] != NSOrderedSame) continue;
+        NSString *text = entry[@"text"];
+        NSUInteger score = 0;
+        if ([text isEqual:quoted]) score = quoted.length + 1000;
+        else if ([text hasPrefix:quoted] && quoted.length >= 8) score = quoted.length;
+        else if ([quoted hasPrefix:text] && text.length >= 8) score = text.length;
+        if (score > bestScore) { bestScore = score; best = entry; }
+    }
+    if (!best) {
+        Log([NSString stringWithFormat:@"tweetbot quote not identified author=%@", author]);
+        return;
+    }
+    params[@"status"] = comment;
+    params[@"attachment_url"] = [NSString
+        stringWithFormat:@"https://x.com/%@/status/%@", best[@"user"], best[@"id"]];
+    Log([NSString stringWithFormat:@"tweetbot quote modernized id=%@", best[@"id"]]);
+}
+
+static IMP TE5OrigNameForQuoteFormat;
+static id TE5NameForQuoteFormat(id self, SEL _cmd, int type) {
+    id name = ((id (*)(id, SEL, int))TE5OrigNameForQuoteFormat)(self, _cmd, type);
+    if ([name isEqual:@"標準の引用"] || [name isEqual:@"Standard Quote"])
+        return @"現代の引用";
+    return name;
+}
+static void TE5InstallQuoteLabel(void) {
+    Class cls = NSClassFromString(@"PTHTweetbotSettingsController");
+    Method method = cls ? class_getClassMethod(cls, @selector(nameForQuoteFormatType:)) : NULL;
+    if (method)
+        TE5OrigNameForQuoteFormat =
+            method_setImplementation(method, (IMP)TE5NameForQuoteFormat);
+}
+static NSString *const TE5FakeRequestToken = @"TEFAKEREQUESTTOKEN";
 typedef NS_ENUM(NSUInteger, TE5Shape) {
     TE5ShapeRaw = 0,
     TE5ShapeTweets,
@@ -206,6 +408,7 @@ typedef NS_ENUM(NSUInteger, TE5Shape) {
 @property (nonatomic, copy) NSString *path, *identifier, *pageKey, *screenName, *operationName;
 @property (nonatomic, strong) NSMutableDictionary *query;
 @property (nonatomic, strong) id body;
+@property (nonatomic, copy) NSString *contentType;
 @property (nonatomic, assign) NSInteger status;
 @property (nonatomic, assign) BOOL forceArray, needsUserID;
 @end
@@ -456,6 +659,50 @@ static TE5Route *TE5RouteFor(NSURLRequest *request, NSDictionary *params) {
         route.kind = TE5KindLogin;
         return route;
     }
+    if (TE5IsTweetbot() && [host isEqual:@"push.tapbots.com"] &&
+        [path hasSuffix:@"/oauth/request_token"]) {
+        // Tweetbot asks Tapbots' (now dead) server for a request token and
+        // expects JSON. The token is never validated: the authorize page
+        // below is ours too.
+        return TE5Static(@{
+            @"oauth_token" : TE5FakeRequestToken,
+            @"oauth_token_secret" : @"TEFAKESECRET",
+            @"oauth_callback_confirmed" : @"true"
+        }, 200);
+    }
+    if (TE5IsTweetbot() && [path isEqual:@"/oauth/authorize"]) {
+        // Tweetbot shows this in a web view and intercepts any tweetbot://
+        // URL, passing its query dictionary to the access_token exchange.
+        // So the "authorize page" is an auth_token paste form that redirects
+        // to tweetbot:// with the token as oauth_verifier.
+        TE5Route *route = [TE5Route new];
+        route.kind = TE5KindRaw;
+        route.status = 200;
+        route.contentType = @"text/html; charset=utf-8";
+        route.body = [NSString stringWithFormat:
+            @"<html><head><meta name=viewport content='width=device-width,initial-scale=1'>"
+            @"<style>body{font-family:sans-serif;padding:16px}input{width:100%%;font-size:16px}"
+            @"button{width:100%%;font-size:18px;padding:10px;margin-top:12px}</style></head><body>"
+            @"<h3>TweetbotEnabler</h3>"
+            @"<p>x.com の Cookie <b>auth_token</b> を貼り付けてください。</p>"
+            @"<input id=t type=text autocapitalize=off autocorrect=off placeholder=auth_token>"
+            @"<button onclick=go()>ログイン</button>"
+            @"<script>function go(){var v=document.getElementById('t').value.replace(/\\s+/g,'');"
+            @"location.href='tweetbot://oauth?oauth_token=%@&oauth_verifier='+encodeURIComponent(v);}"
+            @"</script></body></html>", TE5FakeRequestToken];
+        return route;
+    }
+    if (TE5IsTweetbot() && [host isEqual:@"tapbots.net"]) {
+        // Dead configuration endpoint: answer an empty plist so Tweetbot
+        // keeps its built-in defaults instead of retrying.
+        TE5Route *route = [TE5Route new];
+        route.kind = TE5KindRaw;
+        route.status = 200;
+        route.contentType = @"text/xml; charset=utf-8";
+        route.body = @"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                     @"<plist version=\"1.0\"><dict/></plist>";
+        return route;
+    }
     if ([path isEqual:@"/scribe"] || [path hasPrefix:@"/scribe/"]) return TE5Static(@{}, 200);
     NSString *rel = nil;
     if ([path hasPrefix:@"/1/"])
@@ -481,7 +728,7 @@ static TE5Route *TE5RouteFor(NSURLRequest *request, NSDictionary *params) {
         r.forceArray = YES;
         return r;
     }
-    if ([name isEqual:@"statuses/mentions"]) {
+    if ([name isEqual:@"statuses/mentions"] || [name isEqual:@"statuses/mentions_timeline"]) {
         TE5Route *r = TE5Plan(@"/1.1/statuses/mentions_timeline.json", TE5ShapeTweets, p);
         r.pageKey = @"mentions";
         r.forceArray = YES;
@@ -510,7 +757,7 @@ static TE5Route *TE5RouteFor(NSURLRequest *request, NSDictionary *params) {
     if ([method isEqual:@"GET"] &&
         ([name isEqual:@"favorites"] ||
          ([name hasPrefix:@"favorites/"] && parts.count == 2 && ![last isEqual:@"toptweets"]))) {
-        if (parts.count == 2) {
+        if (parts.count == 2 && ![last isEqual:@"list"]) {
             if (TECoreIdentifier(last))
                 p[@"user_id"] = last;
             else
@@ -839,10 +1086,15 @@ static NSMutableURLRequest *TE5Rewrite(NSURLRequest *source, TE5Route *route, NS
             return TEWebSessionInput(TE5FormValue(request.HTTPBody, @"x_auth_password")) != nil;
         return TECoreAccount(request) != nil;
     }
+    if (TE5IsTweetbot() &&
+        (([host isEqual:@"push.tapbots.com"] && [path hasSuffix:@"/oauth/request_token"]) ||
+         [host isEqual:@"tapbots.net"]))
+        return YES;
     if (![@[ @"api.twitter.com", @"upload.twitter.com", @"userstream.twitter.com" ]
             containsObject:host])
         return NO;
     if ([path isEqual:@"/oauth/access_token"]) return YES;
+    if (TE5IsTweetbot() && [path isEqual:@"/oauth/authorize"]) return YES;
     BOOL accepted = TE5AccountForRequest(request) != nil;
     if (!accepted) Log([NSString stringWithFormat:@"legacy5 skip (no login) %@", path]);
     return accepted;
@@ -879,7 +1131,12 @@ static NSMutableURLRequest *TE5Rewrite(NSURLRequest *source, TE5Route *route, NS
             MAX(0, total - self.networkTime) * 1000, TE5ResidentMB()]);
     NSDictionary *headers = @{
         @"Content-Type" : type ?: @"application/json;charset=utf-8",
-        @"Content-Length" : [NSString stringWithFormat:@"%lu", (unsigned long)data.length]
+        @"Content-Length" : [NSString stringWithFormat:@"%lu", (unsigned long)data.length],
+        @"X-Rate-Limit-Limit" : @"180",
+        @"X-Rate-Limit-Remaining" : @"179",
+        @"X-Rate-Limit-Reset" :
+            [NSString stringWithFormat:@"%lld",
+                      (long long)NSDate.date.timeIntervalSince1970 + 900]
     };
     NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] initWithURL:self.request.URL
                                                               statusCode:status
@@ -895,6 +1152,11 @@ static NSMutableURLRequest *TE5Rewrite(NSURLRequest *source, TE5Route *route, NS
     }];
 }
 - (void)te5_deliverJSON:(id)object status:(NSInteger)status {
+    if (TE5IsTweetbot() && object) {
+        BOOL changed = NO;
+        TE5NoteIDs(object, 0, &changed);
+        TE5SaveIDMap(changed);
+    }
     NSData *encoded = object && [NSJSONSerialization isValidJSONObject:object]
                           ? [NSJSONSerialization dataWithJSONObject:object options:0 error:NULL]
                           : nil;
@@ -919,6 +1181,9 @@ static NSMutableURLRequest *TE5Rewrite(NSURLRequest *source, TE5Route *route, NS
     [self te5_deliverData:data status:status contentType:nil];
 }
 - (void)te5_fail:(NSInteger)status code:(NSInteger)code message:(NSString *)message {
+    if (status == 502 && TE5IsTweetbot() && self.route.identifier &&
+        [self.request.URL.path containsString:@"/statuses/show/"])
+        TE5FailedShows()[self.route.identifier] = NSDate.date;
     [self te5_deliverJSON:T5Error(code, message) status:status];
 }
 - (void)te5_failError:(NSError *)error {
@@ -1053,6 +1318,41 @@ static void TE5ParseForm(NSString *form, NSMutableDictionary *values) {
         NSString *form = [[NSString alloc] initWithData:self.body encoding:NSUTF8StringEncoding];
         if (form) TE5ParseForm(form, values);
     }
+    if (TE5IsTweetbot() && self.body.length && self.body.length <= 2 * 1024 * 1024 &&
+        [type hasPrefix:@"multipart/form-data"]) {
+        // Tweetbot's PTHURLRequest sends postDictionary as multipart; the
+        // official app never does, so Legacy5 only parsed form bodies and
+        // favorites/create lost its id. Text fields only, no file parts.
+        NSRange marker = [type rangeOfString:@"boundary="];
+        NSString *boundary = marker.location == NSNotFound
+                                 ? nil
+                                 : [[type substringFromIndex:NSMaxRange(marker)]
+                                       componentsSeparatedByString:@";"]
+                                       .firstObject;
+        NSString *form = boundary.length
+                             ? [[NSString alloc] initWithData:self.body
+                                                     encoding:NSUTF8StringEncoding]
+                             : nil;
+        for (NSString *part in [form componentsSeparatedByString:
+                                     [@"--" stringByAppendingString:boundary ?: @""]]) {
+            if ([part rangeOfString:@"filename="].location != NSNotFound) continue;
+            NSRange nameMark = [part rangeOfString:@"name=\""];
+            NSRange split = [part rangeOfString:@"\r\n\r\n"];
+            if (nameMark.location == NSNotFound || split.location == NSNotFound) continue;
+            NSString *rest = [part substringFromIndex:NSMaxRange(nameMark)];
+            NSRange quote = [rest rangeOfString:@"\""];
+            if (quote.location == NSNotFound) continue;
+            NSString *key = [rest substringToIndex:quote.location];
+            NSString *value = [[part substringFromIndex:NSMaxRange(split)]
+                stringByTrimmingCharactersInSet:
+                    [NSCharacterSet characterSetWithCharactersInString:@"\r\n"]];
+            if (key.length && value.length <= 65536) values[key] = value;
+        }
+    }
+    if (TE5IsTweetbot() && [self.request.HTTPMethod isEqual:@"POST"])
+        Log([NSString stringWithFormat:@"tweetbot post %@ type=%@ keys=%@",
+                                       self.request.URL.path, type ?: @"-",
+                                       [values.allKeys sortedArrayUsingSelector:@selector(compare:)]]);
     return values;
 }
 
@@ -1067,14 +1367,50 @@ static void TE5ParseForm(NSString *form, NSMutableDictionary *values) {
     self.queue.maxConcurrentOperationCount = 1;
     self.body = [self te5_readBody];
     NSDictionary *params = [self te5_parameters];
+    if (TE5IsTweetbot()) {
+        NSMutableDictionary *fixed = [params mutableCopy];
+        for (NSString *key in @[
+                 @"id", @"in_reply_to_status_id", @"in_reply_to_user_id", @"user_id",
+                 @"since_id", @"max_id"
+             ])
+            if (fixed[key]) fixed[key] = TE5RealID(fixed[key]);
+        if ([self.request.URL.path hasSuffix:@"/statuses/update.json"])
+            TE5ModernQuote(fixed);
+        params = fixed;
+    }
     self.route = TE5RouteFor(self.request, params);
+    if (TE5IsTweetbot() && self.route.identifier) {
+        NSString *real = TE5RealID(self.route.identifier);
+        if (![real isEqual:self.route.identifier]) {
+            self.route.path = [self.route.path
+                stringByReplacingOccurrencesOfString:self.route.identifier
+                                          withString:real];
+            self.route.identifier = real;
+        }
+    }
     Log([NSString stringWithFormat:@"legacy5 request %@ %@%@ kind=%lu", self.request.HTTPMethod,
                                    self.request.URL.host, self.request.URL.path,
                                    (unsigned long)self.route.kind]);
+    if (TE5IsTweetbot() && self.route.identifier &&
+        [self.request.URL.path containsString:@"/statuses/show/"]) {
+        NSDate *failedAt = TE5FailedShows()[self.route.identifier];
+        if (failedAt && -failedAt.timeIntervalSinceNow < 120) {
+            Log(@"legacy5 show cached-failure, answering 404 without network");
+            [self te5_fail:404 code:34 message:@"Sorry, that page does not exist"];
+            return;
+        }
+    }
     switch (self.route.kind) {
     case TE5KindLogin:
         [self te5_login:params];
         return;
+    case TE5KindRaw: {
+        NSData *data = [self.route.body isKindOfClass:NSString.class]
+                           ? [self.route.body dataUsingEncoding:NSUTF8StringEncoding]
+                           : self.route.body;
+        [self te5_deliverData:data status:self.route.status contentType:self.route.contentType];
+        return;
+    }
     case TE5KindStatic: {
         id body = self.route.body;
         if ([body isEqual:@"settings"])
@@ -1522,6 +1858,7 @@ static NSString *const TE5ConnectNamesKey = @"TweetEnablerLegacyConnectCategorie
                                                TECoreIdentifier(since) ? since : nil,
                                                self.account, &skeleton);
         if (direct) {
+            TE5NoteRawResponse(skeleton);
             [self te5_shapeTweets:direct json:skeleton];
             if (T5DroppedEntities != droppedBefore)
                 Log([NSString stringWithFormat:@"legacy5 dropped %lu out-of-range entities path=%@",
@@ -1532,6 +1869,7 @@ static NSString *const TE5ConnectNamesKey = @"TweetEnablerLegacyConnectCategorie
     }
     id json =
         data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+    TE5NoteRawResponse(json);
     if ([self.plan.operation isEqual:@"WebPassthrough"]) {
         // Passthrough 401/403 usually means the endpoint wants web-only headers,
         // not an expired login; a real 401 would sign the 5.0.x client out.
@@ -1572,6 +1910,16 @@ static NSString *const TE5ConnectNamesKey = @"TweetEnablerLegacyConnectCategorie
                                                self.request.URL.path]);
             return;
         }
+    }
+    if (TE5IsTweetbot() && self.plan.mutation) {
+        NSArray *errors = [json isKindOfClass:NSDictionary.class] ? json[@"errors"] : nil;
+        NSDictionary *data = [json isKindOfClass:NSDictionary.class] ? json[@"data"] : nil;
+        Log([NSString stringWithFormat:@"tweetbot write %@ status=%ld dataKeys=%@ errors=%@",
+                                       self.plan.operation, (long)status,
+                                       [data isKindOfClass:NSDictionary.class]
+                                           ? [data.allKeys sortedArrayUsingSelector:@selector(compare:)]
+                                           : @[],
+                                       [errors isKindOfClass:NSArray.class] ? errors : @[]]);
     }
     id legacy = TECoreLegacyResponse(json, self.plan, TEListLegacyUser, TE5LegacyTweet);
     if ([legacy isKindOfClass:NSDictionary.class] &&
@@ -1670,11 +2018,12 @@ static NSString *const TE5ConnectNamesKey = @"TweetEnablerLegacyConnectCategorie
     case TE5ShapeActivity:
         [self te5_deliverJSON:T5MentionActivity(tweets) status:200];
         break;
-    case TE5ShapeRelated:
-        [self te5_deliverData:TE5OrderedJSON(T5RelatedResults(tweets, self.route.identifier))
-                       status:200
-                  contentType:nil];
+    case TE5ShapeRelated: {
+        NSArray *related = T5RelatedResults(tweets, self.route.identifier);
+        TE5NoteServed(related);
+        [self te5_deliverData:TE5OrderedJSON(related) status:200 contentType:nil];
         break;
+    }
     default:
         break;
     }
@@ -1700,12 +2049,12 @@ static NSString *const TE5ConnectNamesKey = @"TweetEnablerLegacyConnectCategorie
     case TE5ShapeActivity:
         [self te5_deliverJSON:T5MentionActivity(T5TweetArray(legacy)) status:200];
         break;
-    case TE5ShapeRelated:
-        [self te5_deliverData:TE5OrderedJSON(
-                                  T5RelatedResults(T5TweetArray(legacy), self.route.identifier))
-                       status:200
-                  contentType:nil];
+    case TE5ShapeRelated: {
+        NSArray *related = T5RelatedResults(T5TweetArray(legacy), self.route.identifier);
+        TE5NoteServed(related);
+        [self te5_deliverData:TE5OrderedJSON(related) status:200 contentType:nil];
         break;
+    }
     case TE5ShapeUserSearch:
         [self te5_deliverJSON:T5UserArray([legacy isKindOfClass:NSDictionary.class]
                                               ? legacy[@"statuses"]
@@ -2539,6 +2888,7 @@ static NSDictionary *TE5DMParameters(void) {
                                                        (unsigned long)stories.count]);
                         NSMutableDictionary *discovery = [TE5EmptyDiscovery() mutableCopy];
                         discovery[@"stories"] = stories;
+                        TE5NoteServed(discovery);
                         [owner te5_deliverData:TE5OrderedJSON(discovery)
                                         status:200
                                    contentType:nil];
@@ -2718,6 +3068,7 @@ static NSDictionary *TE5DMParameters(void) {
                 [body appendBytes:"}" length:1];
             }
             [body appendBytes:"]" length:1];
+            TE5NoteServed(out);
             [self te5_deliverData:body status:200 contentType:nil];
         }];
 }
@@ -2725,7 +3076,7 @@ static NSDictionary *TE5DMParameters(void) {
 #pragma mark login (xAuth: password field carries the x.com auth_token)
 
 - (void)te5_login:(NSDictionary *)params {
-    NSDictionary *input = TEWebSessionInput(params[@"x_auth_password"]);
+    NSDictionary *input = TEWebSessionInput(params[@"x_auth_password"] ?: params[@"oauth_verifier"]);
     if (!input) {
         [self te5_deliverData:[@"Paste the auth_token cookie from x.com into the password field."
                                   dataUsingEncoding:NSUTF8StringEncoding]
@@ -3127,16 +3478,21 @@ __attribute__((constructor)) static void TE5Install(void) {
     @autoreleasepool {
         NSString *version =
             [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
-        if (![version isKindOfClass:NSString.class] || [version integerValue] != 5) return;
+        BOOL twitter5 = [version isKindOfClass:NSString.class] && [version integerValue] == 5;
+        if (!twitter5 && !TE5IsTweetbot()) return;
         TE5InstallFoundationShims();
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)),
                        dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
                            T5HeaderStart();
                        });
-        if ([TE5Preferences()[@"debug"] boolValue])
+        if (TE5IsTweetbot())
+            LogPath = [NSHomeDirectory()
+                stringByAppendingPathComponent:@"Documents/TweetbotEnabler.log"];
+        else if ([TE5Preferences()[@"debug"] boolValue])
             LogPath = [NSHomeDirectory()
                 stringByAppendingPathComponent:@"Documents/TweetEnablerLegacy.log"];
         [NSURLProtocol registerClass:TE5Protocol.class];
+        if (TE5IsTweetbot()) TE5InstallQuoteLabel();
         TE5InstallTransportSwitch();
         TE5InstallDetailText();
         TE5InstallPushRouter();

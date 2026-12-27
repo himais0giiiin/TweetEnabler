@@ -7,6 +7,7 @@
 		<key>Bundles</key>
 		<array>
 			<string>com.atebits.Tweetie2</string>
+			<string>com.tapbots.Tweetbot</string>
 		</array>
 		<key>CoreFoundationVersion</key>
 		<array>
